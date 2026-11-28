@@ -63,7 +63,8 @@ gui-shots:
 gui-readme-shots: gui-shots
 	mkdir -p docs/screenshots
 	cp dist/shots/light.png dist/shots/dark.png dist/shots/light-shell.png dist/shots/dark-shell.png \
-		dist/shots/light-files.png dist/shots/dark-files.png dist/shots/light-details.png dist/shots/dark-details.png docs/screenshots/
+		dist/shots/light-files.png dist/shots/dark-files.png dist/shots/light-details.png dist/shots/dark-details.png \
+		dist/shots/light-desktop.png dist/shots/dark-desktop.png dist/shots/light-palette-actions.png dist/shots/dark-palette-actions.png docs/screenshots/
 
 gui-linux:
 	$(call GUI_IMAGE,$(LINUX_IMAGE),--build-arg QT_VERSION=$(QT_VERSION),linux)

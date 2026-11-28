@@ -192,7 +192,7 @@ func TestScreenshot(t *testing.T) {
 		openDesktop(devices[deviceIdx["1"]])
 	})
 	waitFor("the desktop", func() bool {
-		return len(desktopTabs) == 1 && desktopTabs[0].live && desktopTabs[0].displaySel.Count() == 2
+		return len(desktopTabs) == 1 && desktopTabs[0].live && desktopTabs[0].displaySel.Count() >= 2
 	})
 	mainthread.Wait(func() {
 		settle()
