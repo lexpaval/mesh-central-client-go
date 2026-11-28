@@ -64,6 +64,8 @@ type Settings struct {
 	DeviceQueryState      int
 	deviceChan            chan struct{}
 	groups                map[string]string // mesh ID -> device group name
+	groupList             []Group           // the same groups with their types, guarded by deviceMu
+	serverInfo            serverInfo        // guarded by deviceMu
 	groupChan             chan struct{}
 	Insecure              bool
 	profile               config.Profile // StartSocket logged in with, keeps the 2FA cookie and login token

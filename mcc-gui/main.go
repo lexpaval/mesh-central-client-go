@@ -94,6 +94,7 @@ var (
 	routesTab     *qt.QWidget
 	deviceBar     *qt.QToolBar // the selected device's actions
 	reloadBtn     *qt.QPushButton
+	addAgentBtn   *qt.QPushButton
 	reloadTimer   *time.Timer // pending debounced device list reload
 	// A reload is running, and another was asked for meanwhile. A large
 	// server takes seconds to send the list, overlapping loads pile up.
@@ -387,8 +388,12 @@ func buildUI() *qt.QWidget {
 	reloadBtn = iconButton("", "rotate", "Reload the device list")
 	reloadBtn.SetFlat(true)
 	reloadBtn.OnClicked(refreshDevices)
+	addAgentBtn = iconButton("", "plus", "Add a device: get its mesh agent or install command")
+	addAgentBtn.SetFlat(true)
+	addAgentBtn.OnClicked(func() { showAddAgent(selectedGroupID()) })
 	filterRow := hbox(false, offlineChk.QWidget)
 	filterRow.AddStretch()
+	filterRow.AddWidget(addAgentBtn.QWidget)
 	filterRow.AddWidget(reloadBtn.QWidget)
 	filterRow.AddWidget(expandBtn.QWidget)
 	filterRow.AddWidget(collapseBtn.QWidget)
@@ -705,6 +710,9 @@ func buildTree() {
 		m.SetAttribute(qt.WA_DeleteOnClose)
 		gp := deviceTree.Viewport().MapToGlobalWithQPoint(pos)
 		if group {
+			if slices.ContainsFunc(meshcentral.KnownGroups(), func(g meshcentral.Group) bool { return g.ID == id && g.Type == meshcentral.GroupAgent }) {
+				m.AddAction2(icon("plus"), "Add agent…").OnTriggered(func() { showAddAgent(id) })
+			}
 			m.AddAction2(icon("note-sticky"), "Notes…").OnTriggered(func() { showNotes(id, l[0], true) })
 			m.Popup(gp)
 			return
@@ -874,6 +882,7 @@ func setConnected(c bool) {
 	profileBar.SetVisible(!c)
 	deviceBar.SetEnabled(c)
 	reloadBtn.SetEnabled(c)
+	addAgentBtn.SetEnabled(c)
 }
 
 // refreshDevices reloads the list in the background. One load runs at a
@@ -1481,6 +1490,18 @@ func selectedDevice() (meshcentral.Device, bool) {
 		showInfo("No device", "Select a device first.")
 	}
 	return d, ok
+}
+
+// selectedGroupID is the group of the selected row, a group's or a
+// device's, "" with none.
+func selectedGroupID() string {
+	if _, ok := groupLabels[selectedID]; ok {
+		return selectedID
+	}
+	if d, ok := shownDevice(selectedID); ok {
+		return d.MeshID
+	}
+	return ""
 }
 
 // shellTab is a shell in its own tab, closing the tab ends the session.

@@ -207,6 +207,10 @@ func (p *palette) fill() {
 		}
 	default:
 		p.rows = searchRows(text)
+		if strings.HasPrefix("add agent", strings.ToLower(text)) && len(text) >= 3 {
+			p.rows = append([]paletteRow{{rowData: rowData{title: "Add agent…", icon: "plus", inline: true},
+				run: func() { showAddAgent(selectedGroupID()) }}}, p.rows...)
+		}
 		p.hint.SetText("Enter opens it · Tab lists its actions · Esc closes")
 		if len(p.rows) == 0 {
 			p.hint.SetText("No device matches · Esc closes")

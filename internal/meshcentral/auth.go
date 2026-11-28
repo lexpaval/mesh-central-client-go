@@ -363,6 +363,7 @@ func onServerWebSocket(conn *websocket.Conn, dial func() (*websocket.Conn, error
 		case "close":
 			handleCloseCommand(command)
 		case "serverinfo":
+			handleServerInfoCommand(command)
 			send([]byte(`{"action":"authcookie"}`))
 		case "authcookie":
 			// Clear the login deadline before releasing StartSocketAs.

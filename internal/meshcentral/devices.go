@@ -77,16 +77,20 @@ func parseNode(meshID string, node map[string]interface{}) (d Device, ok bool) {
 
 func handleMeshesCommand(command map[string]interface{}) {
 	groups := map[string]string{}
+	var list []Group
 	meshes, _ := command["meshes"].([]interface{})
 	for _, m := range meshes {
 		mesh, _ := m.(map[string]interface{})
 		id, _ := mesh["_id"].(string)
 		name, _ := mesh["name"].(string)
+		mtype, _ := mesh["mtype"].(float64)
 		groups[id] = name
+		list = append(list, Group{ID: id, Name: name, Type: int(mtype)})
 	}
 	settings.groups = groups
 	settings.deviceMu.Lock()
 	defer settings.deviceMu.Unlock()
+	settings.groupList = list
 	if settings.groupChan != nil {
 		close(settings.groupChan)
 		settings.groupChan = nil
