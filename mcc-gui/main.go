@@ -518,11 +518,14 @@ func buildUI() *qt.QWidget {
 	tabs.SetTabsClosable(true)
 	tabs.SetUsesScrollButtons(true)
 	tabs.SetElideMode(qt.ElideRight)
+	// Tabs reorder by dragging, so they're always found by their widget,
+	// never by a fixed index.
+	tabs.SetMovable(true)
 	tabs.AddTab2(recentScroll.QWidget, icon("clock-rotate-left"), "Recent")
 	tabs.AddTab2(scroll.QWidget, icon("network-wired"), "Routes")
 	themed(func() {
-		tabs.SetTabIcon(0, icon("clock-rotate-left"))
-		tabs.SetTabIcon(1, icon("network-wired"))
+		tabs.SetTabIcon(tabs.IndexOf(recentScroll.QWidget), icon("clock-rotate-left"))
+		tabs.SetTabIcon(tabs.IndexOf(routesTab), icon("network-wired"))
 		for _, st := range shells {
 			tabs.SetTabIcon(tabs.IndexOf(st.t.w), icon("terminal"))
 		}

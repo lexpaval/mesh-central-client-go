@@ -704,7 +704,13 @@ func TestShellTabs(t *testing.T) {
 			t.Error("shellAt maps tabs wrong")
 			return
 		}
-		closeShell(shells[0])
+		// Dragged to the front, the tab still maps to its shell and closes it.
+		tabs.TabBar().MoveTab(2, 0)
+		if shellAt(0) != shells[0] || shellAt(3) != shells[1] {
+			t.Error("shellAt maps moved tabs wrong")
+			return
+		}
+		tabs.TabCloseRequested(0)
 		if tabs.Count() != 3 || len(shells) != 1 || tabs.TabText(2) != "b · PowerShell" {
 			t.Errorf("after close: %d tabs, %d shells", tabs.Count(), len(shells))
 			return
