@@ -20,6 +20,10 @@ prl() {
 }
 all="$(prl "$prefix/lib/Qt6Widgets.prl") $(prl "$prefix/share/qt6/plugins/platforms/qwindows.prl") \
 $(prl "$prefix/share/qt6/plugins/styles/qmodernwindowsstyle.prl")"
+# Qt's .prl files name -lssl -lcrypto but not the system libraries OpenSSL
+# needs, which change with its version (OpenSSL 4 added -lbcrypt): those
+# come from OpenSSL's own .pc files.
+all="$all $(PKG_CONFIG_LIBDIR=$env/lib/pkgconfig pkg-config --static --libs-only-l libssl libcrypto)"
 # Files first, then flags, deduplicated. lld doesn't mind the order.
 {
 	printf '%s\n' $all | grep -v '^-'
