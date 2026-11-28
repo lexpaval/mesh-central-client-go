@@ -41,8 +41,8 @@ func dialTunnel(nodeID string, p int) (*websocket.Conn, error) {
 	id, _ := randomHex()
 
 	if err := send([]byte(fmt.Sprintf(
-		`{"action":"msg","nodeid":"%s","type":"tunnel","usage":1,"value":"*/meshrelay.ashx?p=%d&nodeid=%s&id=%s&rauth=%s","responseid":"meshctrl"}`,
-		nodeID, p, nodeID, id, settings.RCookie))); err != nil {
+		`{"action":"msg","nodeid":"%s","type":"tunnel","usage":%d,"value":"*/meshrelay.ashx?p=%d&nodeid=%s&id=%s&rauth=%s","responseid":"meshctrl"}`,
+		nodeID, p, p, nodeID, id, settings.RCookie))); err != nil {
 		return nil, err
 	}
 
