@@ -973,6 +973,24 @@ func TestHideDevices(t *testing.T) {
 	})
 }
 
+func TestShowOfflineKept(t *testing.T) {
+	ui(t, func() {
+		if offlineChk.IsChecked() {
+			t.Error("Show offline started on")
+		}
+		offlineChk.Click()
+		loadPrefs(prefs.path) // as the next start does
+		buildUI()
+		if !offlineChk.IsChecked() {
+			t.Error("the next start forgot Show offline")
+		}
+		offlineChk.Click()
+		if pref("showOffline") != "" {
+			t.Error("turning Show offline off wasn't kept")
+		}
+	})
+}
+
 func TestHideLog(t *testing.T) {
 	ui(t, func() {
 		if logView.IsHidden() || !logBtn.IsChecked() {

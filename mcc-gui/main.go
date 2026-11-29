@@ -378,7 +378,11 @@ func buildUI() *qt.QWidget {
 		rebuildTree()
 	})
 	offlineChk = qt.NewQCheckBox3("Show offline")
-	offlineChk.OnToggled(func(bool) { applyFilter() })
+	offlineChk.SetChecked(pref("showOffline") != "")
+	offlineChk.OnToggled(func(on bool) {
+		setPref("showOffline", map[bool]string{true: "1"}[on])
+		applyFilter()
+	})
 	expandBtn := iconButton("", "angles-down", "Expand all groups")
 	expandBtn.SetFlat(true)
 	expandBtn.OnClicked(func() { expandGroups(true) })
@@ -971,11 +975,13 @@ func refreshProfiles() {
 }
 
 // applyProfilePrefs puts the current profile's preferences in place, after
-// another one was picked: theme, layout, release check and Settings. Not in
-// a desktop's fullscreen, which puts the layout back as it was.
+// another one was picked: theme, layout, Show offline, release check and
+// Settings. Not in a desktop's fullscreen, which puts the layout back as it
+// was.
 func applyProfilePrefs() {
 	profileSel.SetToolTip(profileSel.CurrentDataWithRole(int(qt.ToolTipRole)).ToString())
 	applyTheme()
+	offlineChk.SetChecked(pref("showOffline") != "")
 	if fullscreenDesktop == nil {
 		showDevices(pref("hideDevices") == "")
 		showLog(pref("hideLog") == "")
