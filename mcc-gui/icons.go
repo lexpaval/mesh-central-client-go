@@ -6,7 +6,9 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"slices"
 	"strings"
+	"unicode"
 
 	qt "github.com/mappu/miqt/qt6"
 	"github.com/srwiley/oksvg"
@@ -133,11 +135,17 @@ func appIcon() *qt.QIcon {
 	return qt.NewQIcon2(pm)
 }
 
-// osIconName picks the icon for an OS description.
+// osIconName picks the icon for an OS description. Android comes before
+// Linux, which its description can mention; iOS and iPadOS are whole words,
+// so "bios" isn't one.
 func osIconName(desc string) string {
 	s := strings.ToLower(desc)
+	words := strings.FieldsFunc(s, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+	if slices.ContainsFunc(words, func(w string) bool { return w == "ios" || w == "ipados" || w == "iphone" || w == "ipad" }) {
+		return "apple"
+	}
 	for _, m := range [][2]string{
-		{"windows", "windows"}, {"raspbian", "raspberry-pi"}, {"raspberry", "raspberry-pi"},
+		{"android", "android"}, {"windows", "windows"}, {"raspbian", "raspberry-pi"}, {"raspberry", "raspberry-pi"},
 		{"ubuntu", "ubuntu"}, {"fedora", "fedora"}, {"debian", "debian"}, {"suse", "opensuse"}, {"red hat", "redhat"},
 		{"rhel", "redhat"}, {"macos", "apple"}, {"mac os", "apple"}, {"darwin", "apple"}, {"linux", "linux"},
 	} {
