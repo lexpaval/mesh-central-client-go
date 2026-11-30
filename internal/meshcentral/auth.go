@@ -405,12 +405,16 @@ func onServerWebSocket(conn *websocket.Conn, dial func() (*websocket.Conn, error
 	}
 }
 
-func handleCloseCommand(command map[string]interface{}) {
-	if command["cause"] == "noauth" {
-		var ae authError
-		switch command["msg"] {
+// closeError explains why the server refused the control connection, from
+// the cause and msg of its close command (webserver.js PerformWSSessionAuth).
+func closeError(command map[string]interface{}) authError {
+	cause, _ := command["cause"].(string)
+	msg, _ := command["msg"].(string)
+	switch cause {
+	case "noauth":
+		switch msg {
 		case "tokenrequired":
-			ae = authError{
+			return authError{
 				code:      "tokenrequired",
 				message:   "login token required",
 				email2fa:  getBool(command, "email2fa"),
@@ -418,30 +422,40 @@ func handleCloseCommand(command map[string]interface{}) {
 				emailSent: getBool(command, "email2fasent"),
 			}
 		case "badtlscert":
-			ae = authError{code: "badtlscert", message: "invalid TLS certificate detected"}
+			return authError{code: "badtlscert", message: "invalid TLS certificate detected"}
 		case "badargs":
-			ae = authError{code: "badargs", message: "invalid protocol arguments"}
-		default:
-			ae = authError{code: "badcredentials", message: "invalid username/password"}
+			return authError{code: "badargs", message: "invalid protocol arguments"}
+		case "nokey":
+			return authError{code: "nokey", message: "the server requires a login key in its URL (loginKey), which this client doesn't support"}
 		}
-
-		if !settings.initialAuthDone {
-			// Still inside StartSocket's connect loop - let it prompt for a
-			// token or report the error and exit.
-			sendAuthError(ae)
-			return
-		}
-
-		// Auth was rejected on a reconnect (e.g. a one-time 2FA token was
-		// already consumed, or credentials were revoked). Retrying with the
-		// same credentials would just loop forever, so fail loudly instead.
-		settings.closing.Store(true)
-		OnConnectionLost(fmt.Errorf("lost authentication with MeshCentral server: %s", ae.message))
-	} else {
-		if settings.debug {
-			fmt.Fprintln(os.Stderr, "Server disconnected:", command["msg"])
-		}
+		return authError{code: "badcredentials", message: "invalid username/password"}
+	case "notools":
+		return authError{code: "notools", message: "this account isn't allowed to use tools such as this client: " +
+			"an administrator can untick No Tools (MeshCmd/Router) in the account's permissions"}
+	case "banned":
+		return authError{code: "banned", message: "too many failed logins from this IP address, wait a few minutes and try again"}
+	case "emailvalidation":
+		return authError{code: "emailvalidation", message: "the account's email address isn't verified, sign in to the web UI to verify it"}
+	case "expired":
+		return authError{code: "expired", message: "the login session expired, log in again"}
 	}
+	return authError{code: cause, message: fmt.Sprintf("the server closed the connection (%s: %s)", cause, msg)}
+}
+
+func handleCloseCommand(command map[string]interface{}) {
+	ae := closeError(command)
+	if !settings.initialAuthDone {
+		// Still inside StartSocket's connect loop - let it prompt for a
+		// token or report the error and exit.
+		sendAuthError(ae)
+		return
+	}
+
+	// Refused on a reconnect (e.g. a one-time 2FA token was already consumed,
+	// or credentials were revoked). Retrying with the same credentials would
+	// just loop forever, so fail loudly instead.
+	settings.closing.Store(true)
+	OnConnectionLost(fmt.Errorf("lost authentication with MeshCentral server: %s", ae.message))
 }
 
 // replied releases StartSocketAs waiting for a twoFactorCookie or

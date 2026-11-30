@@ -162,6 +162,8 @@ Profiles store the server URL and username in `~/.config/mcc/meshcentral-client.
 
 On Linux, the web UI hides the Router button. Open the browser's developer console on the MeshCentral page and run `p10showMeshRouterDialog()` to get the same dialog.
 
+The button is also hidden for accounts with the **No Tools (MeshCmd/Router)** right, and MeshCentral refuses the client for them, with or without single sign-on. An administrator can untick it in the account's permissions. Accounts get it at creation when `newAccountsRights` contains `notools`, so removing it there only changes new accounts.
+
 ## Install
 
 Packages for each release are on the [Releases](https://github.com/lexpaval/mesh-central-client-go/releases) page, along with the standalone `mcc` CLI for each platform.

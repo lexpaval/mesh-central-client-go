@@ -166,6 +166,70 @@ func TestControlSocketCloseNotification(t *testing.T) {
 	}
 }
 
+func TestCloseError(t *testing.T) {
+	for _, tc := range []struct{ cause, msg, code, text string }{
+		{"noauth", "noauth-2d", "badcredentials", "invalid username/password"},
+		{"noauth", "tokenrequired", "tokenrequired", "token"},
+		{"noauth", "badtlscert", "badtlscert", "TLS certificate"},
+		{"noauth", "nokey", "nokey", "loginKey"},
+		{"notools", "notools", "notools", "No Tools"},
+		{"banned", "banned-1", "banned", "too many failed logins"},
+		{"banned", "banned-2fa", "banned", "too many failed logins"},
+		{"emailvalidation", "emailvalidationrequired", "emailvalidation", "email address isn't verified"},
+		{"expired", "expired-1", "expired", "expired"},
+		{"invalidorigin", "invalidorigin", "invalidorigin", "(invalidorigin: invalidorigin)"},
+	} {
+		ae := closeError(map[string]interface{}{"action": "close", "cause": tc.cause, "msg": tc.msg})
+		if ae.code != tc.code || !strings.Contains(ae.message, tc.text) {
+			t.Errorf("%s/%s: %s %q, want %s containing %q", tc.cause, tc.msg, ae.code, ae.message, tc.code, tc.text)
+		}
+	}
+}
+
+func TestLoginRefusedNoTools(t *testing.T) {
+	settings = Settings{Insecure: true}
+	lostHook := OnConnectionLost
+	defer func() { settings, OnConnectionLost = Settings{}, lostHook }()
+	refuse := false
+	var mu sync.Mutex
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ws, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer ws.Close()
+		mu.Lock()
+		defer mu.Unlock()
+		if refuse {
+			ws.WriteMessage(websocket.TextMessage, []byte(`{"action":"close","cause":"notools","msg":"notools"}`))
+			return
+		}
+		ws.WriteMessage(websocket.TextMessage, []byte(`{"action":"authcookie","cookie":"a","rcookie":"r"}`))
+		refuse = true // the right was set while connected, the reconnect is refused
+	}))
+	defer server.Close()
+	p := config.Profile{Name: "test", Server: strings.TrimPrefix(server.URL, "https://"), Username: "u", Password: "p"}
+
+	lost := make(chan error, 1)
+	OnConnectionLost = func(err error) { lost <- err }
+	if err := StartSocketAs(p); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-lost:
+		if !strings.Contains(err.Error(), "No Tools") {
+			t.Errorf("reconnect refused with %v, want the No Tools reason", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("refused reconnect not reported")
+	}
+	StopSocket()
+
+	if err := StartSocketAs(p); err == nil || !strings.Contains(err.Error(), "No Tools") {
+		t.Errorf("login refused with %v, want the No Tools reason", err)
+	}
+}
+
 func TestSSOLogin(t *testing.T) {
 	keyring.MockInit()
 	settings = Settings{Insecure: true}
