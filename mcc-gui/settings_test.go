@@ -64,6 +64,23 @@ func TestDeviceAction(t *testing.T) {
 	})
 }
 
+// The Shell action opens PowerShell only on Windows devices, when the
+// windowsShell pref says so.
+func TestDefaultShell(t *testing.T) {
+	ui(t, func() {
+		win, linux := meshcentral.Device{OS: "Microsoft Windows 11"}, meshcentral.Device{OS: "Ubuntu 24.04"}
+		for _, c := range []struct {
+			pref       string
+			win, linux int
+		}{{"", 1, 1}, {"powershell", 6, 1}} {
+			setPref("windowsShell", c.pref)
+			if w, l := defaultShell(win), defaultShell(linux); w != c.win || l != c.linux {
+				t.Errorf("pref %q: Windows %d, Linux %d", c.pref, w, l)
+			}
+		}
+	})
+}
+
 // Light and Dark force Fusion with its palette, System puts back what Qt
 // picked.
 func TestTheme(t *testing.T) {

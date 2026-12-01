@@ -28,7 +28,17 @@ var (
 	deviceActions = []choice{{"", "Shell", "terminal"}, {"files", "Files", "folder"}, {"desktop", "Desktop", "display"},
 		{"ssh", "SSH in a terminal", "terminal"}, {"details", "Details", "circle-info"}}
 	desktopInputs = []choice{{"", "Input on", ""}, {"off", "View only", ""}, {"last", "Input as last left", ""}}
+	windowsShells = []choice{{"", "Command prompt", ""}, {"powershell", "PowerShell", ""}}
 )
+
+// defaultShell is the protocol the Shell action opens on d: PowerShell on
+// a Windows device if the "windowsShell" pref says so, else its default.
+func defaultShell(d meshcentral.Device) int {
+	if pref("windowsShell") == "powershell" && strings.Contains(strings.ToLower(d.OS), "windows") {
+		return 6
+	}
+	return 1
+}
 
 // desktopInputStart is whether a new desktop tab starts with Input on, by
 // the "desktopInput" pref. Input as last left goes by "desktopInputLast", which the
@@ -137,7 +147,7 @@ func openDefault(d meshcentral.Device) {
 		useRoute(deviceName(d), &meshcentral.Route{NodeID: d.Id, RemotePort: 22}, lastSSHUser(d.Id), true)
 		tabs.SetCurrentWidget(routesTab)
 	default:
-		openShell(d, 1)
+		openShell(d, defaultShell(d))
 	}
 }
 
@@ -361,6 +371,7 @@ func (sp *settingsPage) build() {
 	section("Appearance").AddRow3("Theme", combo("theme", themes, applyTheme).QWidget)
 	devices := section("Devices")
 	devices.AddRow3("Double-click a device", combo("deviceAction", deviceActions, nil).QWidget)
+	devices.AddRow3("Shell on Windows", combo("windowsShell", windowsShells, nil).QWidget)
 	devices.AddRow3("Start desktops with", combo("desktopInput", desktopInputs, nil).QWidget)
 	updates := qt.NewQCheckBox3("Check for new releases once a day")
 	updates.SetToolTip("Asks GitHub for the latest release and shows a newer one beside the Settings button")
