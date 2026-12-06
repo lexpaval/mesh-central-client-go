@@ -4,15 +4,15 @@ go 1.26.2
 
 require (
 	github.com/adrg/xdg v0.5.3
-	github.com/charmbracelet/ultraviolet v0.0.0-20261125122737-8ed499892fb4
+	github.com/charmbracelet/ultraviolet v0.0.0-20261204153200-39a299002c94
 	github.com/charmbracelet/x/ansi v0.12.0
-	github.com/charmbracelet/x/vt v0.1.0
+	github.com/charmbracelet/x/vt v0.1.2
 	github.com/gorilla/websocket v1.5.3
 	github.com/mappu/miqt v0.15.0
 	github.com/pterm/pterm v0.12.84
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/viper v1.21.0
-	github.com/srwiley/oksvg v0.0.0-20261128223155-6cfcc1719ad0
+	github.com/srwiley/oksvg v0.0.0-20261206015105-b66d710fef9d
 	github.com/srwiley/rasterx v0.0.0-20261128054241-78f2104be592
 	github.com/zalando/go-keyring v0.2.8
 	golang.org/x/sys v0.50.0
@@ -44,7 +44,7 @@ require (
 	github.com/pelletier/go-toml/v2 v2.4.3 // indirect
 	github.com/rivo/uniseg v0.4.7 // indirect
 	github.com/sagikazarmark/locafero v0.12.0 // indirect
-	github.com/spf13/afero v1.15.0 // indirect
+	github.com/spf13/afero v1.16.1 // indirect
 	github.com/spf13/cast v1.10.0 // indirect
 	github.com/spf13/pflag v1.1.0 // indirect
 	github.com/stretchr/testify v1.12.1 // indirect
