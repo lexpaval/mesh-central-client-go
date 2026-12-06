@@ -84,10 +84,10 @@ func TestDeviceBarFits(t *testing.T) {
 		})
 		return named
 	}
-	if named := labels(700); len(named) != 7 {
+	if named := labels(700); len(named) != 8 {
 		t.Errorf("wide, named %v", named)
 	}
-	if named := labels(350); len(named) == 0 || len(named) == 7 || named[0] != "Shell" {
+	if named := labels(350); len(named) == 0 || len(named) == 8 || named[0] != "Shell" {
 		t.Errorf("narrower, named %v", named)
 	}
 	mainthread.Wait(func() {
@@ -694,8 +694,8 @@ func TestShellTabs(t *testing.T) {
 		setConnected(true)
 		setDevices([]meshcentral.Device{{Id: "a", MeshID: "m", Group: "G", Name: "a", Pwr: 1}, {Id: "b", MeshID: "m", Group: "G", Name: "b", Pwr: 1}})
 		// No server, the sessions fail and say so in their tabs.
-		openShell(devices[0], 1)
-		openShell(devices[1], 6)
+		openShell(devices[0], 1, consent{})
+		openShell(devices[1], 6, consent{})
 		if tabs.Count() != 4 || tabs.TabText(3) != "b · PowerShell" || tabs.CurrentIndex() != 3 {
 			t.Errorf("%d tabs, last %q, current %d", tabs.Count(), tabs.TabText(3), tabs.CurrentIndex())
 			return
@@ -726,7 +726,7 @@ func TestFailedShellMarksTabClosed(t *testing.T) {
 	var st *shellTab
 	ui(t, func() {
 		// No control socket is connected, so the shell fails immediately.
-		openShell(meshcentral.Device{Id: "n", Name: "unavailable"}, 1)
+		openShell(meshcentral.Device{Id: "n", Name: "unavailable"}, 1, consent{})
 		st = shells[len(shells)-1]
 	})
 	t.Cleanup(func() { mainthread.Wait(func() { closeShell(st) }) })

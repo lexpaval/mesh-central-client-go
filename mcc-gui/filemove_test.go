@@ -22,7 +22,7 @@ func TestFilesMove(t *testing.T) {
 	ui(t, func() {
 		setConnected(true)
 		setDevices([]meshcentral.Device{{Id: "n", MeshID: "m", Group: "G", Name: "dev", Pwr: 1}})
-		openFilesTab(devices[0])
+		openFilesTab(devices[0], consent{})
 		ft = filesTabs[0]
 	})
 	t.Cleanup(func() { mainthread.Wait(func() { ft.close() }) })

@@ -32,7 +32,12 @@ type DesktopAgent struct {
 	// Input, when set, gets every binary command the viewer sends, and the
 	// options it sends before the protocol.
 	Input func(cmd []byte)
-	// Consent messages are sent as the agent's console messages first.
+	// Control, when set, gets the text messages the viewer sends once the
+	// session started, such as autolock.
+	Control func(msg []byte)
+	// Consent messages are sent as the agent's console messages first. With
+	// none, options asking the local user get the agent's message for that,
+	// and the user allows access.
 	Consent []string
 
 	mu sync.Mutex
@@ -68,25 +73,17 @@ func (a *DesktopAgent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer c.Close()
 	c.WriteMessage(websocket.TextMessage, []byte("c"))
-	for {
-		_, m, err := c.ReadMessage()
-		if err != nil {
-			return
-		}
-		if string(m) == "2" {
-			break
-		}
-		if !bytes.HasPrefix(m, []byte("{")) {
-			return
-		}
-		if a.Input != nil {
-			a.Input(m)
-		}
+	msgs, err := options(c, "2", consentDesktop, a.Input)
+	if err != nil {
+		return
 	}
-	for i, msg := range a.Consent {
+	if msgs == nil {
+		msgs = a.Consent
+	}
+	for i, msg := range msgs {
 		c.WriteMessage(websocket.TextMessage, []byte(`{"ctrlChannel":"102938","type":"console","msg":"`+msg+`","msgid":`+string(rune('1'+i))+`}`))
 	}
-	if len(a.Consent) == 1 { // allowed: the agent takes its message back, as meshcore.js does
+	if len(msgs) == 1 { // allowed: the agent takes its message back, as meshcore.js does
 		c.WriteMessage(websocket.TextMessage, []byte(`{"ctrlChannel":"102938","type":"console","msg":null,"msgid":0}`))
 	}
 
@@ -158,6 +155,9 @@ func (a *DesktopAgent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		mt, m, err := c.ReadMessage()
 		if err != nil {
 			return
+		}
+		if mt == websocket.TextMessage && a.Control != nil {
+			a.Control(m)
 		}
 		if mt != websocket.BinaryMessage || len(m) < 4 {
 			continue

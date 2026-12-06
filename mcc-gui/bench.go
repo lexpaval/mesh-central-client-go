@@ -28,7 +28,7 @@ func benchLoaded() {
 	for _, g := range groupOrder {
 		for _, id := range groupChildren[g] {
 			if d, ok := shownDevice(id); ok && n > 0 {
-				openShell(d, 1)
+				openShell(d, 1, consent{})
 				n--
 			}
 		}

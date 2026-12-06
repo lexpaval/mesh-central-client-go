@@ -24,6 +24,7 @@ One login covers every device. The desktop app and the CLI share profiles, crede
 | Device list and search, online and offline | ✓ | ✓ |
 | Interactive shell: bash, cmd or PowerShell | ✓ | ✓ |
 | Remote desktop with keyboard, mouse and clipboard | ✓ | |
+| Ask the device's user first, privacy bar, lock when the desktop closes | ✓ | ✓ (ask) |
 | Files: browse, upload, download, move, copy, delete, edit in place | ✓ | ✓ |
 | TCP port forwarding to the device or any host it can reach, IPv4 and IPv6 | ✓ | ✓ |
 | SSH, direct or as an OpenSSH `ProxyCommand` | ✓ | ✓ |
@@ -52,7 +53,7 @@ One login covers every device. The desktop app and the CLI share profiles, crede
   <img alt="MeshCentral Client Files tab listing folders and files with their sizes and dates" src="docs/screenshots/light-files.png" width="1200">
 </picture>
 
-**Desktop.** Remote screen with mouse and keyboard control, display selection, image quality, and fit or actual-size view. The clipboard toggle syncs text in both directions while the tab is active; it starts off in each tab. **Paste as keystrokes** types the clipboard on screens that refuse a paste. Fullscreen (Ctrl+Alt+Enter) hides the client panels and keeps the toolbar. **Capture system keys** sends Alt+Tab, the Super key and other system shortcuts to the device instead of the local desktop.
+**Desktop.** Remote screen with mouse and keyboard control, display selection, image quality, and fit or actual-size view. The clipboard toggle syncs text in both directions while the tab is active; it starts off in each tab. **Paste as keystrokes** types the clipboard on screens that refuse a paste. Fullscreen (Ctrl+Alt+Enter) hides the client panels and keeps the toolbar. **Capture system keys** sends Alt+Tab, the Super key and other system shortcuts to the device instead of the local desktop. **Lock when closed** has the device lock its screen when the desktop closes or the connection drops (Windows and Linux devices).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark-desktop.png">
@@ -77,7 +78,7 @@ One login covers every device. The desktop app and the CLI share profiles, crede
   <img alt="MeshCentral Client quick actions listing a device's shell, files, desktop, details, route presets and power actions" src="docs/screenshots/light-palette-actions.png" width="640">
 </picture>
 
-**Session visibility.** Tabs and routes are marked when the server records the session. When a device asks its local user for consent, the tab shows the agent's message until access is granted. The log keeps a line for each session start, consent, recording, end, and every control connection drop and reconnect.
+**Session visibility.** Tabs and routes are marked when the server records the session. When a device asks its local user for consent, the tab shows the agent's message until access is granted. **User consent**, in the device's menu, toolbar and quick actions, asks the user even where the server doesn't require it: for the desktop, a shell or files, and for the desktop with or without a privacy bar on the device's screen, from which the user can end the session. As in the web UI, this only adds to the server's consent policy. The log keeps a line for each session start, consent, recording, end, and every control connection drop and reconnect.
 
 **Settings** apply immediately and are kept per profile: theme, the double-click action, auto-connect on start, and **route presets**. A preset sets a name, remote port, optional target host and the client to open: browser, SSH terminal, RDP client, any URL scheme (`sftp://`, `vnc://`, `smb://`) handled by the OS, or a program with arguments, where `%L`, `%P` and `%N` are the local address, local port and device name. Presets appear in **Add route** and in quick actions.
 
@@ -93,6 +94,7 @@ mcc ls                                      # List online devices
 
 mcc shell -i <nodeid>                       # bash on Linux/macOS, cmd on Windows
 mcc shell -i <nodeid> --powershell
+mcc shell -i <nodeid> --ask                 # The device's user allows access first
 
 mcc ssh -i <nodeid>                         # SSH to the device
 mcc ssh user@192.0.2.10 -i <nodeid>         # SSH to a host the device can reach
@@ -105,6 +107,7 @@ mcc files ls  -i <nodeid> /var/log          # No path lists drives on Windows
 mcc files get -i <nodeid> /etc/hosts .      # "-" as target writes to stdout
 mcc files put -i <nodeid> a.txt b.txt /tmp  # "-" as source reads stdin
 mcc files mkdir|rm [-r]|mv|cp -i <nodeid> ...
+mcc files ls --ask -i <nodeid> /            # The device's user allows access first
 
 mcc details -i <nodeid> [--json]
 mcc power wake|sleep|restart|off -i <nodeid>

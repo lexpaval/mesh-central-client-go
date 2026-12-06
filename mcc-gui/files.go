@@ -32,6 +32,7 @@ var openFileSession = meshcentral.OpenFiles
 // and closes it once everyone using it released it.
 type fileChannel struct {
 	nodeID string
+	ask    bool                        // the device's user allows each channel opened
 	ev     meshcentral.SessionEvents   // called from the channel's goroutine
 	failed func(err error, retry bool) // the channel didn't open or broke, retry if the call runs again; also from its goroutine
 	calls  chan fileCall
@@ -43,8 +44,8 @@ type fileCall struct {
 	done func(error)
 }
 
-func newFileChannel(nodeID string, ev meshcentral.SessionEvents, failed func(error, bool)) *fileChannel {
-	c := &fileChannel{nodeID: nodeID, ev: ev, failed: failed, calls: make(chan fileCall, 256), users: 1}
+func newFileChannel(nodeID string, ask bool, ev meshcentral.SessionEvents, failed func(error, bool)) *fileChannel {
+	c := &fileChannel{nodeID: nodeID, ask: ask, ev: ev, failed: failed, calls: make(chan fileCall, 256), users: 1}
 	go c.run()
 	return c
 }
@@ -56,7 +57,7 @@ func (c *fileChannel) run() {
 		for {
 			reused := s != nil
 			if !reused {
-				if s, err = openFileSession(c.nodeID, c.ev); err != nil {
+				if s, err = openFileSession(c.nodeID, c.ask, c.ev); err != nil {
 					c.failed(err, false)
 					break
 				}
@@ -100,6 +101,7 @@ func (c *fileChannel) release() {
 
 type filesTab struct {
 	d     meshcentral.Device
+	c     consent
 	name  string // the device's
 	w     *qt.QWidget
 	icons []func() // set again on a palette change
@@ -145,9 +147,10 @@ type transfer struct {
 
 var filesTabs []*filesTab
 
-// openFilesTab opens a tab browsing d's files, from the root.
-func openFilesTab(d meshcentral.Device) {
-	ft := &filesTab{d: d, name: deviceName(d)}
+// openFilesTab opens a tab browsing d's files, from the root, asking its
+// user first as c says.
+func openFilesTab(d meshcentral.Device, c consent) {
+	ft := &filesTab{d: d, c: c, name: deviceName(d)}
 	ft.notices = agentNotices{device: ft.name, kind: "files"}
 	ft.build()
 	ft.browse = ft.newChannel()
@@ -155,8 +158,8 @@ func openFilesTab(d meshcentral.Device) {
 	tabs.SetCurrentIndex(tabs.AddTab2(ft.w, icon("folder"), ft.name+" · Files"))
 	ft.list.SetFocus()
 	ft.navigate("")
-	logf("%s: files opened", ft.name)
-	recordRecent(recentAction{Kind: "files", NodeID: d.Id, Device: ft.name})
+	logf("%s: files opened%s", ft.name, c.suffix())
+	recordRecent(recentAction{Kind: "files", NodeID: d.Id, Device: ft.name, consent: c})
 }
 
 func filesAt(i int) *filesTab {
@@ -410,7 +413,7 @@ func (ft *filesTab) newChannel() *fileChannel {
 			})
 		},
 	}
-	return newFileChannel(ft.d.Id, ev, func(err error, retry bool) {
+	return newFileChannel(ft.d.Id, ft.c.Ask, ev, func(err error, retry bool) {
 		later(func() {
 			if retry {
 				logf("%s: files channel closed while idle, reconnecting: %v", ft.name, err)

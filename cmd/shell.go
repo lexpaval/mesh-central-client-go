@@ -15,6 +15,7 @@ var shellCmd = &cobra.Command{
 		debug, _ := cmd.Flags().GetBool("debug")
 		powershell, _ := cmd.Flags().GetBool("powershell")
 		insecure, _ := cmd.Flags().GetBool("insecure")
+		ask, _ := cmd.Flags().GetBool("ask")
 
 		nodeID = resolveNodeID(nodeID, insecure, debug)
 
@@ -23,7 +24,7 @@ var shellCmd = &cobra.Command{
 		if powershell {
 			protocol = 6
 		}
-		meshcentral.StartShell(nodeID, protocol)
+		meshcentral.StartShell(nodeID, protocol, ask)
 
 		meshcentral.StopSocket()
 
@@ -37,4 +38,5 @@ func init() {
 	shellCmd.Flags().BoolP("insecure", "k", false, "Skip TLS certificate verification (insecure, for testing only)")
 	shellCmd.Flags().BoolP("debug", "", false, "Enable debug logging")
 	shellCmd.Flags().BoolP("powershell", "p", false, "Use powershell instead of cmd.exe (windows agents only")
+	shellCmd.Flags().Bool("ask", false, "Ask the device's user to allow access first")
 }

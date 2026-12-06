@@ -266,14 +266,17 @@ func paletteActions(d meshcentral.Device) []paletteRow {
 	}
 	var rows []paletteRow
 	if strings.Contains(strings.ToLower(d.OS), "windows") {
-		rows = append(rows, act("Command prompt", "terminal", func() { openShell(d, 1) }),
-			act("PowerShell", "terminal", func() { openShell(d, 6) }))
+		rows = append(rows, act("Command prompt", "terminal", func() { openShell(d, 1, consent{}) }),
+			act("PowerShell", "terminal", func() { openShell(d, 6, consent{}) }))
 	} else {
-		rows = append(rows, act("Shell", "terminal", func() { openShell(d, 1) }))
+		rows = append(rows, act("Shell", "terminal", func() { openShell(d, 1, consent{}) }))
 	}
-	rows = append(rows, act("Files", "folder", func() { openFilesTab(d) }),
-		act("Desktop", "display", func() { openDesktop(d) }),
-		act("Details", "circle-info", func() { openDetails(d) }))
+	rows = append(rows, act("Files", "folder", func() { openFilesTab(d, consent{}) }),
+		act("Desktop", "display", func() { openDesktop(d, consent{}) }))
+	for _, ch := range consentChoices(d) {
+		rows = append(rows, act(ch.label, ch.icon, ch.run))
+	}
+	rows = append(rows, act("Details", "circle-info", func() { openDetails(d) }))
 	for _, pr := range routeChoices() {
 		if own, ok := presetFor(pr.Port); ok && own != pr { // a built-in one the user's replaces
 			continue

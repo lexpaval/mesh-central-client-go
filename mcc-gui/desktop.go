@@ -69,6 +69,7 @@ var desktopScalings = []int{1024, 896, 768, 640, 512, 384, 256, 128}
 
 type desktopTab struct {
 	d     meshcentral.Device
+	c     consent
 	name  string
 	w     *qt.QWidget
 	icons []func()
@@ -90,6 +91,7 @@ type desktopTab struct {
 	splitBtn   *qt.QPushButton
 	typeBtn    *qt.QPushButton
 	cadBtn     *qt.QPushButton
+	lockBtn    *qt.QPushButton
 	reconnect  *qt.QPushButton
 
 	sess            *meshcentral.Desktop // the latest
@@ -145,17 +147,18 @@ var desktopTabs []*desktopTab
 var desktopChrome []*qt.QWidget
 var fullscreenDesktop *desktopTab
 
-// openDesktop opens a tab with d's screen.
-func openDesktop(d meshcentral.Device) {
-	dt := &desktopTab{d: d, name: deviceName(d), down: map[uint64]sentKey{}}
+// openDesktop opens a tab with d's screen, asking its user first or showing
+// a privacy bar as c says, also when it reconnects.
+func openDesktop(d meshcentral.Device, c consent) {
+	dt := &desktopTab{d: d, c: c, name: deviceName(d), down: map[uint64]sentKey{}}
 	dt.notices = agentNotices{device: dt.name, kind: "desktop"}
 	dt.build()
 	desktopTabs = append(desktopTabs, dt)
 	tabs.SetCurrentIndex(tabs.AddTab2(dt.w, icon("display"), dt.title()))
 	dt.view.SetFocus()
 	dt.connect()
-	logf("%s: desktop opened", dt.name)
-	recordRecent(recentAction{Kind: "desktop", NodeID: d.Id, Device: dt.name})
+	logf("%s: desktop opened%s", dt.name, c.suffix())
+	recordRecent(recentAction{Kind: "desktop", NodeID: d.Id, Device: dt.name, consent: c})
 }
 
 func (dt *desktopTab) title() string { return dt.titled("Desktop") }
@@ -323,6 +326,18 @@ func (dt *desktopTab) build() {
 		}
 		dt.view.SetFocus()
 	})
+	// On, the device locks its screen once the session ends, closed or
+	// dropped. The agent does it on Windows and Linux.
+	dt.lockBtn = button("Lock when closed", "lock", tip("Lock when closed", "The device locks its screen when this desktop closes or the connection drops. Windows and Linux devices"))
+	dt.lockBtn.SetCheckable(true)
+	dt.lockBtn.SetChecked(pref("desktopLock") == "on")
+	dt.lockBtn.OnToggled(func(on bool) {
+		setPref("desktopLock", map[bool]string{true: "on", false: ""}[on])
+		if dt.live {
+			dt.sess.SetLock(on)
+		}
+		dt.view.SetFocus()
+	})
 	dt.reconnect = button("Reconnect", "rotate", tip("Reconnect", "Open the desktop again"))
 	dt.reconnect.OnClicked(dt.connect)
 	dt.fullBtn = button("Fullscreen", "expand", "")
@@ -357,10 +372,10 @@ func (dt *desktopTab) build() {
 	bar := hbox(false)
 	bar.SetContentsMargins(6, 4, 0, 4) // the screen goes edge to edge, not the bar
 	bar.AddWidget2(dt.status.QWidget, 1)
-	for _, b := range []*qt.QPushButton{dt.scaleBtn, dt.clipBtn, dt.inputBtn, dt.sysKeysBtn, dt.keyMapBtn, dt.typeBtn, dt.cadBtn, dt.fullBtn, dt.windowBtn, dt.splitBtn} {
+	for _, b := range []*qt.QPushButton{dt.scaleBtn, dt.clipBtn, dt.inputBtn, dt.sysKeysBtn, dt.keyMapBtn, dt.typeBtn, dt.cadBtn, dt.lockBtn, dt.fullBtn, dt.windowBtn, dt.splitBtn} {
 		b.SetText("")
 	}
-	for _, w := range []*qt.QWidget{dt.displaySel.QWidget, dt.qualitySel.QWidget, dt.scaleBtn.QWidget, dt.clipBtn.QWidget, dt.inputBtn.QWidget, dt.sysKeysBtn.QWidget, dt.keyMapBtn.QWidget, dt.typeBtn.QWidget, dt.cadBtn.QWidget, dt.fullBtn.QWidget, dt.windowBtn.QWidget, dt.splitBtn.QWidget, dt.reconnect.QWidget} {
+	for _, w := range []*qt.QWidget{dt.displaySel.QWidget, dt.qualitySel.QWidget, dt.scaleBtn.QWidget, dt.clipBtn.QWidget, dt.inputBtn.QWidget, dt.sysKeysBtn.QWidget, dt.keyMapBtn.QWidget, dt.typeBtn.QWidget, dt.cadBtn.QWidget, dt.lockBtn.QWidget, dt.fullBtn.QWidget, dt.windowBtn.QWidget, dt.splitBtn.QWidget, dt.reconnect.QWidget} {
 		bar.AddWidget(w)
 	}
 
@@ -1048,6 +1063,7 @@ func (dt *desktopTab) open(session int) {
 	}
 	setStatus(dt.status, "Connecting…", false)
 	q, scaling := desktopQualities[dt.qualitySel.CurrentIndex()], dt.scaling
+	opts := meshcentral.DesktopOptions{Ask: dt.c.Ask, Bar: dt.c.Bar, Lock: dt.lockBtn.IsChecked()}
 	// Events of this attempt, on the Qt thread while it's the tab's latest.
 	later := func(f func()) {
 		mainthread.Start(func() {
@@ -1108,7 +1124,7 @@ func (dt *desktopTab) open(session int) {
 	}
 	split := dt.splitBtn.IsChecked()
 	go func() {
-		s, err := openDesktopSession(dt.d.Id, session, ev)
+		s, err := openDesktopSession(dt.d.Id, session, opts, ev)
 		if err == nil {
 			s.SetQuality(q.quality, q.frame)
 			s.SetScaling(scaling)
@@ -1130,6 +1146,9 @@ func (dt *desktopTab) open(session int) {
 				return
 			}
 			dt.sess = s
+			if on := dt.lockBtn.IsChecked(); on != opts.Lock { // toggled while it opened
+				s.SetLock(on)
+			}
 			dt.setLive(true)
 			dt.showSize()
 			dt.relayout()

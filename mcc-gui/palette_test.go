@@ -75,7 +75,7 @@ func TestPalette(t *testing.T) {
 			}
 		}
 		quick.edit.SetText("desk")
-		if got := titles(quick.rows); !slices.Equal(got, []string{"Desktop"}) {
+		if got := titles(quick.rows); !slices.Equal(got, []string{"Desktop", "Desktop: ask, then show a privacy bar", "Desktop: ask", "Desktop: privacy bar"}) {
 			t.Errorf("desk in the actions lists %q", got)
 		}
 		quick.edit.SetText("")
@@ -111,7 +111,7 @@ func TestPaletteKey(t *testing.T) {
 	ui(t, func() {
 		setConnected(true)
 		setDevices([]meshcentral.Device{{Id: "a", MeshID: "m", Name: "a", Pwr: 1}})
-		openShell(devices[0], 1)
+		openShell(devices[0], 1, consent{})
 		override := func(w *qt.QObject, mods qt.KeyboardModifier) bool {
 			e := qt.NewQKeyEvent(qt.QEvent__ShortcutOverride, int(qt.Key_K), mods)
 			defer e.Delete()

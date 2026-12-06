@@ -129,7 +129,7 @@ func TestShellReportsRecording(t *testing.T) {
 		var out bytes.Buffer
 		recorded := false
 		size := func() (int, int) { return 80, 24 }
-		if _, err := runShellSession(relay(t, join), 1, make(chan []byte), &out, size, nil, SessionEvents{Recorded: func() { recorded = true }}); err != nil {
+		if _, err := runShellSession(relay(t, join), 1, false, make(chan []byte), &out, size, nil, SessionEvents{Recorded: func() { recorded = true }}); err != nil {
 			t.Fatalf("%q: %v", join, err)
 		}
 		if recorded != want || out.String() != "data" {
@@ -138,6 +138,8 @@ func TestShellReportsRecording(t *testing.T) {
 	}
 }
 
+// The options start the session at the terminal's size, asking the local
+// user if asked to; resizes follow as termsize.
 func TestShellResizeSendsTermsize(t *testing.T) {
 	msgs := make(chan string, 16)
 	up := websocket.Upgrader{}
@@ -168,7 +170,7 @@ func TestShellResizeSendsTermsize(t *testing.T) {
 	cols, rows := 80, 24
 	size := func() (int, int) { mu.Lock(); defer mu.Unlock(); return cols, rows }
 	resize, input := make(chan struct{}, 1), make(chan []byte)
-	go runShellSession(ws, 1, input, io.Discard, size, resize, SessionEvents{})
+	go runShellSession(ws, 1, true, input, io.Discard, size, resize, SessionEvents{})
 	next := func() string {
 		select {
 		case m := <-msgs:
@@ -178,7 +180,7 @@ func TestShellResizeSendsTermsize(t *testing.T) {
 			return ""
 		}
 	}
-	if m := next(); !strings.Contains(m, `"type":"options"`) || !strings.Contains(m, `"cols":80`) {
+	if m := next(); !strings.Contains(m, `"type":"options"`) || !strings.Contains(m, `"cols":80`) || !strings.Contains(m, `"consent":16`) {
 		t.Fatalf("first message %s", m)
 	}
 	for next() != "1" { // the protocol, after it a termsize of the same size
@@ -219,7 +221,7 @@ func TestShellReportsAgentMessages(t *testing.T) {
 	var out bytes.Buffer
 	var notices []string
 	size := func() (int, int) { return 80, 24 }
-	if _, err := runShellSession(ws, 1, make(chan []byte), &out, size, nil, SessionEvents{Notice: func(s string) { notices = append(notices, s) }}); err != nil {
+	if _, err := runShellSession(ws, 1, false, make(chan []byte), &out, size, nil, SessionEvents{Notice: func(s string) { notices = append(notices, s) }}); err != nil {
 		t.Fatal(err)
 	}
 	if want := []string{"Waiting for user to grant access...", ""}; !slices.Equal(notices, want) || out.String() != "data" {

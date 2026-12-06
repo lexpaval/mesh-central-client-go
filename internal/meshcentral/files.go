@@ -83,13 +83,15 @@ type fileMsg struct {
 	MsgID       int     `json:"msgid"`
 }
 
-// OpenFiles opens a files channel to nodeID, ev reporting its state.
-func OpenFiles(nodeID string, ev SessionEvents) (*FileSession, error) {
+// OpenFiles opens a files channel to nodeID, ev reporting its state. ask
+// has the device's local user allow it first, on top of what the server's
+// consent policy requires.
+func OpenFiles(nodeID string, ask bool, ev SessionEvents) (*FileSession, error) {
 	conn, err := dialTunnel(nodeID, 5)
 	if err != nil {
 		return nil, fmt.Errorf("unable to connect to server: %w", err)
 	}
-	s, err := NewFileSession(conn, ev)
+	s, err := NewFileSession(conn, ask, ev)
 	if err != nil {
 		conn.Close()
 		return nil, err
@@ -99,8 +101,12 @@ func OpenFiles(nodeID string, ev SessionEvents) (*FileSession, error) {
 
 // NewFileSession starts a files channel on a relay tunnel conn that was
 // just dialed, waiting for the device to join it.
-func NewFileSession(conn *websocket.Conn, ev SessionEvents) (*FileSession, error) {
-	if err := joinTunnel(conn, 5, fileReplyTimeout, "file", ev.recorded, nil); err != nil {
+func NewFileSession(conn *websocket.Conn, ask bool, ev SessionEvents) (*FileSession, error) {
+	o := tunnelOptions{}
+	if ask {
+		o.consent(consentFiles)
+	}
+	if err := joinTunnel(conn, 5, fileReplyTimeout, "file", ev.recorded, o.json()); err != nil {
 		return nil, err
 	}
 	return &FileSession{conn: conn, ev: ev}, nil

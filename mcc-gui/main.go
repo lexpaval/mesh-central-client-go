@@ -483,11 +483,15 @@ func buildUI() *qt.QWidget {
 		if menu := shellMenu(d); menu != nil {
 			popupFor(menu, shellAct)
 		} else {
-			openShell(d, 1)
+			openShell(d, 1, consent{})
 		}
 	}))
-	action("Desktop", "display", "Show and control the device's screen", withDevice(openDesktop))
-	action("Files", "folder", "Browse, transfer and edit the device's files", withDevice(openFilesTab))
+	action("Desktop", "display", "Show and control the device's screen", withDevice(func(d meshcentral.Device) { openDesktop(d, consent{}) }))
+	action("Files", "folder", "Browse, transfer and edit the device's files", withDevice(func(d meshcentral.Device) { openFilesTab(d, consent{}) }))
+	var consentAct *qt.QAction
+	consentAct = action("User consent", "user-check", "Open the desktop, a shell or files asking the device's user first, or with a privacy bar on its screen", withDevice(func(d meshcentral.Device) {
+		popupFor(consentMenu(d, nil), consentAct)
+	}))
 	action("Details", "circle-info", "Show the device's details: system, hardware and network", withDevice(openDetails))
 	action("Run command", "play", "Run a command on the device", showRunCommand)
 	action("Add route", "plus", "Forward a local port to the device", showAddRoute)
@@ -765,13 +769,14 @@ func buildTree() {
 		}
 		deviceTree.SetCurrentItem(item)
 		if strings.Contains(strings.ToLower(d.OS), "windows") {
-			m.AddAction2(icon("terminal"), "Command prompt").OnTriggered(func() { openShell(d, 1) })
-			m.AddAction2(icon("terminal"), "PowerShell").OnTriggered(func() { openShell(d, 6) })
+			m.AddAction2(icon("terminal"), "Command prompt").OnTriggered(func() { openShell(d, 1, consent{}) })
+			m.AddAction2(icon("terminal"), "PowerShell").OnTriggered(func() { openShell(d, 6, consent{}) })
 		} else {
-			m.AddAction2(icon("terminal"), "Shell").OnTriggered(func() { openShell(d, 1) })
+			m.AddAction2(icon("terminal"), "Shell").OnTriggered(func() { openShell(d, 1, consent{}) })
 		}
-		m.AddAction2(icon("folder"), "Files").OnTriggered(func() { openFilesTab(d) })
-		m.AddAction2(icon("display"), "Desktop").OnTriggered(func() { openDesktop(d) })
+		m.AddAction2(icon("folder"), "Files").OnTriggered(func() { openFilesTab(d, consent{}) })
+		m.AddAction2(icon("display"), "Desktop").OnTriggered(func() { openDesktop(d, consent{}) })
+		consentMenu(d, m)
 		m.AddAction2(icon("circle-info"), "Details").OnTriggered(func() { openDetails(d) })
 		m.AddAction2(icon("plus"), "Add route…").OnTriggered(showAddRoute)
 		m.AddAction2(icon("play"), "Run command…").OnTriggered(showRunCommand)
@@ -794,8 +799,8 @@ func shellMenu(d meshcentral.Device) *qt.QMenu {
 	}
 	m := qt.NewQMenu2()
 	m.SetAttribute(qt.WA_DeleteOnClose)
-	m.AddAction2(icon("terminal"), "Command prompt").OnTriggered(func() { openShell(d, 1) })
-	m.AddAction2(icon("terminal"), "PowerShell").OnTriggered(func() { openShell(d, 6) })
+	m.AddAction2(icon("terminal"), "Command prompt").OnTriggered(func() { openShell(d, 1, consent{}) })
+	m.AddAction2(icon("terminal"), "PowerShell").OnTriggered(func() { openShell(d, 6, consent{}) })
 	return m
 }
 
@@ -1563,8 +1568,9 @@ type shellTab struct {
 }
 
 // openShell opens a tab with a shell on d, protocol 1 is the device's
-// default shell, 6 PowerShell.
-func openShell(d meshcentral.Device, protocol int) {
+// default shell, 6 PowerShell. It asks d's user first as c says, also when
+// it reconnects.
+func openShell(d meshcentral.Device, protocol int, c consent) {
 	name := deviceName(d)
 	t := newTerm()
 	resize := make(chan struct{}, 1)
@@ -1599,7 +1605,7 @@ func openShell(d meshcentral.Device, protocol int) {
 		},
 	}
 	go func() {
-		err := meshcentral.RunShell(d.Id, protocol, t.in, t, t.Size, resize, ev)
+		err := meshcentral.RunShell(d.Id, protocol, c.Ask, t.in, t, t.Size, resize, ev)
 		msg := "\r\n[session closed]\r\n"
 		if err != nil {
 			msg = fmt.Sprintf("\r\n[%v]\r\n", err)
@@ -1625,8 +1631,8 @@ func openShell(d meshcentral.Device, protocol int) {
 	shells = append(shells, st)
 	tabs.SetCurrentIndex(tabs.AddTab2(t.w, icon("terminal"), title))
 	t.w.SetFocus()
-	logf("%s: shell opened", name)
-	recordRecent(recentAction{Kind: "shell", NodeID: d.Id, Device: name, Protocol: protocol})
+	logf("%s: shell opened%s", name, c.suffix())
+	recordRecent(recentAction{Kind: "shell", NodeID: d.Id, Device: name, Protocol: protocol, consent: c})
 }
 
 // agentNotices logs the agent's status messages on a session, and that

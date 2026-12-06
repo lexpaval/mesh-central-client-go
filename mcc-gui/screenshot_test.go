@@ -148,7 +148,7 @@ func TestScreenshot(t *testing.T) {
 	})
 	mainthread.Wait(func() {
 		saveDialog(t, filepath.Join(dir, variant+"-notes.png"))
-		openShell(devices[deviceIdx["1"]], 1)
+		openShell(devices[deviceIdx["1"]], 1, consent{})
 	})
 	waitFor("shell output", func() bool {
 		if len(shells) != 1 {
@@ -163,7 +163,7 @@ func TestScreenshot(t *testing.T) {
 		settle()
 		save(t, win.QWidget, filepath.Join(dir, variant+"-shell.png"))
 		closeShell(shells[0])
-		openFilesTab(devices[deviceIdx["1"]])
+		openFilesTab(devices[deviceIdx["1"]], consent{})
 		filesTabs[0].navigate("/home/alice")
 	})
 	waitFor("files listing", func() bool { return len(filesTabs) == 1 && filesTabs[0].cur == "/home/alice" })
@@ -189,7 +189,7 @@ func TestScreenshot(t *testing.T) {
 		settle()
 		save(t, win.QWidget, filepath.Join(dir, variant+"-details.png"))
 		detailsTabs[0].close()
-		openDesktop(devices[deviceIdx["1"]])
+		openDesktop(devices[deviceIdx["1"]], consent{})
 	})
 	waitFor("the desktop", func() bool {
 		return len(desktopTabs) == 1 && desktopTabs[0].live && desktopTabs[0].displaySel.Count() >= 2
