@@ -138,7 +138,7 @@ var agentNames = []string{"Unknown", "Windows 32bit console", "Windows 64bit con
 	"MIPS24KC (OpenWRT)", "Apple Silicon", "FreeBSD x86-64", "Unknown", "Linux ARM 64 bit", "Alpine Linux x86 64 Bit (MUSL)",
 	"Assistant (Windows)", "Armada370 - ARM32/HF (libc/2.26)", "OpenWRT x86-64", "OpenBSD x86-64", "Unknown", "Unknown",
 	"MIPSEL24KC (OpenWRT)", "ARMADA/CORTEX-A53/MUSL (OpenWRT)", "Windows ARM 64bit console", "Windows ARM 64bit service",
-	"ARMVIRT32 (OpenWRT)", "RISC-V x86-64"}
+	"ARMVIRT32 (OpenWRT)", "RISC-V x86-64", "Apple iOS"}
 
 // Sections lays the details out like the web UI: the General tab's
 // attributes, then the Details tab's sections, without Intel AMT and mobile
