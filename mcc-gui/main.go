@@ -228,8 +228,49 @@ func main() {
 // again with it.
 func connectAtStart() {
 	if pref("connectOnStart") != "" && profileSel.CurrentText() != "" {
+		startRetry.until = time.Now().Add(startRetryFor)
 		connect(insecureChk.IsChecked())
 	}
+}
+
+// Opened at login, the app can start before the network is up: connecting at
+// start retries while the server can't be reached, until Connect, another
+// profile or startRetryFor ends it.
+var (
+	startRetryFor   = 2 * time.Minute
+	startRetryEvery = 5 * time.Second
+	startRetry      struct {
+		until time.Time // zero when not retrying
+		timer *time.Timer
+	}
+)
+
+func stopStartRetry() {
+	startRetry.until = time.Time{}
+	if startRetry.timer != nil {
+		startRetry.timer.Stop()
+		startRetry.timer = nil
+	}
+}
+
+// retryStart schedules another connect to name if err says the server
+// couldn't be reached and the retry time isn't up.
+func retryStart(name string, insecure bool, err error) bool {
+	var opErr *net.OpError
+	if startRetry.until.IsZero() || time.Now().After(startRetry.until) ||
+		!errors.As(err, &opErr) || opErr.Op != "dial" { // DNS lookup, refused, unreachable, timeout
+		stopStartRetry()
+		return false
+	}
+	statusLabel.SetText("Waiting for the network to connect to " + name + "...")
+	startRetry.timer = time.AfterFunc(startRetryEvery, func() {
+		mainthread.Start(func() {
+			if !startRetry.until.IsZero() && !connected && profileSel.CurrentText() == name {
+				connect(insecure)
+			}
+		})
+	})
+	return true
 }
 
 // watchPalette tints the icons again when w's palette changes: a theme
@@ -309,6 +350,7 @@ func buildUI() *qt.QWidget {
 		if connected {
 			disconnect()
 		} else {
+			stopStartRetry()
 			connect(insecureChk.IsChecked())
 		}
 	})
@@ -793,11 +835,14 @@ func connect(insecure bool) {
 			connectBtn.SetEnabled(true)
 			profileSel.SetEnabled(true)
 			if err != nil {
-				statusLabel.SetText("Disconnected")
 				logf("Unable to connect with profile %s: %v", name, err)
-				showError(err)
+				if !retryStart(name, insecure, err) {
+					statusLabel.SetText("Disconnected")
+					showError(err)
+				}
 				return
 			}
+			stopStartRetry()
 			setConnected(true)
 			session.id++
 			id = session.id

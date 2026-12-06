@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -422,28 +423,7 @@ func TestDesktopInputStart(t *testing.T) {
 // routes from the last session open again. Off, the app waits for Connect.
 func TestConnectAtStart(t *testing.T) {
 	keyring.MockInit()
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ws, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
-		if err != nil {
-			return
-		}
-		defer ws.Close()
-		ws.WriteMessage(websocket.TextMessage, []byte(`{"action":"authcookie","cookie":"c","rcookie":"r"}`))
-		for {
-			_, msg, err := ws.ReadMessage()
-			if err != nil {
-				return
-			}
-			for req, reply := range map[string]string{
-				`"meshes"`: `{"action":"meshes","meshes":[]}`,
-				`"nodes"`:  `{"action":"nodes","nodes":{}}`,
-			} {
-				if strings.Contains(string(msg), req) {
-					ws.WriteMessage(websocket.TextMessage, []byte(reply))
-				}
-			}
-		}
-	}))
+	server := httptest.NewTLSServer(loginHandler())
 	defer server.Close()
 	host := strings.TrimPrefix(server.URL, "https://")
 	viper.Set("profiles", []map[string]any{{"name": "home", "server": host}, {"name": "work", "server": host}})
@@ -487,4 +467,76 @@ func TestConnectAtStart(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Opened at login before the network is up, connecting at start waits for
+// the server instead of showing the error.
+func TestConnectAtStartRetries(t *testing.T) {
+	keyring.MockInit()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := l.Addr().String()
+	l.Close() // refused until the server starts
+	viper.Set("profiles", []map[string]any{{"name": "home", "server": host}})
+	t.Cleanup(viper.Reset)
+	every := startRetryEvery
+	startRetryEvery = 50 * time.Millisecond
+	t.Cleanup(func() { startRetryEvery = every })
+
+	ui(t, func() {
+		setPref("connectOnStart", "1")
+		refreshProfiles()
+		insecureChk.SetChecked(true)
+		connectAtStart()
+	})
+	defer mainthread.Wait(disconnect)
+	time.Sleep(200 * time.Millisecond)
+	mainthread.Wait(func() {
+		if connected || startRetry.until.IsZero() || !strings.HasPrefix(statusLabel.Text(), "Waiting for the network") {
+			t.Errorf("not retrying: %q", statusLabel.Text())
+		}
+	})
+
+	if l, err = net.Listen("tcp", host); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewUnstartedServer(loginHandler())
+	server.Listener = l
+	server.StartTLS()
+	defer server.Close()
+	deadline := time.Now().Add(5 * time.Second)
+	for done := false; !done; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("did not connect")
+		}
+		mainthread.Wait(func() { done = connected && startRetry.until.IsZero() })
+	}
+}
+
+// loginHandler is a server that logs anyone in, with no devices.
+func loginHandler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ws, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer ws.Close()
+		ws.WriteMessage(websocket.TextMessage, []byte(`{"action":"authcookie","cookie":"c","rcookie":"r"}`))
+		for {
+			_, msg, err := ws.ReadMessage()
+			if err != nil {
+				return
+			}
+			for req, reply := range map[string]string{
+				`"meshes"`: `{"action":"meshes","meshes":[]}`,
+				`"nodes"`:  `{"action":"nodes","nodes":{}}`,
+			} {
+				if strings.Contains(string(msg), req) {
+					ws.WriteMessage(websocket.TextMessage, []byte(reply))
+				}
+			}
+		}
+	})
 }
