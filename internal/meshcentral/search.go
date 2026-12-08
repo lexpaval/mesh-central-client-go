@@ -27,6 +27,7 @@ var SearchPrefixes = []struct {
 	{[]string{"desc"}, "Description, empty for any"},
 	{[]string{"wsc"}, "Windows Security: ok, noav, noupdate, nofirewall, any"},
 	{[]string{"connectivity", "c"}, "Connection: agent, cira, amt, relay, mqtt"},
+	{[]string{"session", "s"}, "Open session: desktop, terminal, files, routing or user, empty for any"},
 }
 
 var wscWords = []string{"ok", "noav", "noupdate", "nofirewall", "any"}
@@ -125,6 +126,11 @@ func (t searchTerm) match(d *Device) bool {
 	case "connectivity":
 		bit := map[string]int{"agent": 1, "cira": 2, "amt": 4, "relay": 8, "mqtt": 16}[t.text]
 		return d.Conn&bit != 0
+	case "session":
+		return slices.ContainsFunc(d.Sessions, func(s Session) bool {
+			name, own := s.UserName()
+			return has(s.Kind, name) || own && has("you")
+		})
 	}
 	return has(d.DisplayName, d.Name, d.IP, d.OS, d.Group)
 }

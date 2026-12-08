@@ -31,9 +31,10 @@ type Device struct {
 	UPNUsers    []string // the same users by principal name
 	Agent       bool     // has a mesh agent
 	AgentTag    string
-	AMT         bool   // has Intel AMT
-	AMTState    string // Intel AMT's state number
-	WSC         *WSC   // nil where unreported
+	AMT         bool      // has Intel AMT
+	AMTState    string    // Intel AMT's state number
+	WSC         *WSC      // nil where unreported
+	Sessions    []Session // open connections to the agent, by kind and user
 }
 
 // WSC is the Windows Security Center's state, "OK" or a problem.
@@ -125,6 +126,7 @@ type NodeEvent struct {
 	NodeID    string
 	Conn, Pwr int
 	Device    *Device
+	Sessions  []Session // devicesessions
 }
 
 // OnNodeEvent is called on the control socket reader for device events. Nil

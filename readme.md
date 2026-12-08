@@ -29,6 +29,7 @@ One login covers every device. The desktop app and the CLI share profiles, crede
 | TCP port forwarding to the device or any host it can reach, IPv4 and IPv6 | ✓ | ✓ |
 | SSH, direct or as an OpenSSH `ProxyCommand` | ✓ | ✓ |
 | Device details: system, hardware, network, security status | ✓ | ✓ |
+| Who else is connected: desktop, shell, files and route sessions from any tool or the web UI | ✓ | ✓ |
 | Power: wake-on-LAN, sleep, restart, power off | ✓ | ✓ |
 | Run a command as SYSTEM/root or as the logged-in user | ✓ | ✓ |
 | Add agent: installers, install commands, mobile QR codes | ✓ | ✓ |
@@ -62,7 +63,9 @@ One login covers every device. The desktop app and the CLI share profiles, crede
 
 **Routes.** Add as many port forwards per device as needed; each starts and stops on its own and reopens on the same local port at the next connect. **Open** launches the matching client: the browser for web ports, `ssh` in a terminal, and `mstsc` or the system's `rdp://` handler for RDP. **Copy** gives the device's node ID, or a ready `~/.ssh/config` block for `ssh` and VS Code Remote-SSH.
 
-**Details.** What the web UI's General and Details tabs show: group, tags, logged-in users, security status (firewall, antivirus, updates), operating system, agent, network interfaces, BIOS, TPM, memory, disks and battery.
+**Details.** What the web UI's General and Details tabs show: group, tags, logged-in users, open sessions, security status (firewall, antivirus, updates), operating system, agent, network interfaces, BIOS, TPM, memory, disks and battery.
+
+**Sessions.** A device that someone has a desktop, shell, files or route session open on says so in the list ("in use by bob, you"), live. The session can come from MCC, the web UI, meshctrl or any other tool. Details names each session's user by kind, and the `session:` search filter finds these devices (`s:terminal`, `s:bob`). `mcc list` adds an "In use by" column. A route counts only while a connection through it is open.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark-details.png">

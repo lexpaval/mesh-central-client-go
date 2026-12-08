@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"maps"
 	"net"
 	"net/url"
@@ -698,6 +699,14 @@ func buildTree() {
 	delegate := selectionDelegate(deviceTree.QAbstractItemView, func(p *qt.QPainter, opt *qt.QStyleOptionViewItem, idx *qt.QModelIndex, selected bool) {
 		paintRow(p, opt.Rect(), opt.Palette(), selected, treeRowData(itemID(idx)))
 	})
+	// Hovering a device in use lists its sessions.
+	delegate.OnHelpEvent(func(super func(*qt.QHelpEvent, *qt.QAbstractItemView, *qt.QStyleOptionViewItem, *qt.QModelIndex) bool, e *qt.QHelpEvent, view *qt.QAbstractItemView, opt *qt.QStyleOptionViewItem, idx *qt.QModelIndex) bool {
+		if tip := sessionsTip(itemID(idx)); tip != "" && e.Type() == qt.QEvent__ToolTip {
+			qt.QToolTip_ShowText(e.GlobalPos(), tip)
+			return true
+		}
+		return super(e, view, opt, idx)
+	})
 	deviceSize, groupSize := qt.NewQSize2(0, rowHeight(false)), qt.NewQSize2(0, rowHeight(true))
 	delegate.OnSizeHint(func(_ func(*qt.QStyleOptionViewItem, *qt.QModelIndex) *qt.QSize, _ *qt.QStyleOptionViewItem, idx *qt.QModelIndex) *qt.QSize {
 		if _, ok := groupChildren[itemID(idx)]; ok {
@@ -1215,6 +1224,15 @@ func flushNodeEvents() {
 				changed, refilter = true, true
 			}
 			d.Conn, d.Pwr = e.Conn, e.Pwr
+			if d.Conn&1 == 0 && d.Sessions != nil { // the agent's sessions ended with it
+				d.Sessions, changed = nil, true
+				detailsSessions(d.Id, nil)
+			}
+		case e.Action == "devicesessions":
+			if known {
+				devices[i].Sessions, changed = e.Sessions, true
+				detailsSessions(e.NodeID, e.Sessions)
+			}
 		case e.Action == "removenode" && known:
 			devices = slices.Delete(devices, i, i+1)
 			reindexDevices()
@@ -1222,7 +1240,7 @@ func flushNodeEvents() {
 		case e.Device != nil: // addnode, changenode
 			d := *e.Device
 			if known { // the event's state isn't live, nodeconnect keeps it
-				d.Conn, d.Pwr = devices[i].Conn, devices[i].Pwr
+				d.Conn, d.Pwr, d.Sessions = devices[i].Conn, devices[i].Pwr, devices[i].Sessions
 				resort = resort || deviceName(d) != deviceName(devices[i])
 				refilter = refilter || d.MeshID != devices[i].MeshID || d.Group != devices[i].Group
 				devices[i] = d
@@ -1529,8 +1547,27 @@ func treeRowData(id string) rowData {
 	if d.Pwr == 0 {
 		rd.muted, rd.iconOff = true, true
 		rd.sub = "offline · " + rd.sub
+	} else {
+		rd.badge = strings.Join(meshcentral.SessionUsers(d.Sessions), ", ")
 	}
 	return rd
+}
+
+// sessionsTip lists the sessions open on an online device, by kind, "" for
+// none.
+func sessionsTip(id string) string {
+	i, ok := deviceIdx[id]
+	if !ok || devices[i].Pwr == 0 {
+		return ""
+	}
+	var b strings.Builder
+	for _, r := range meshcentral.SessionRows(devices[i].Sessions) {
+		if b.Len() == 0 {
+			b.WriteString("<b>Open sessions</b>")
+		}
+		b.WriteString("<br>" + html.EscapeString(r.Label) + ": " + html.EscapeString(r.Text()))
+	}
+	return b.String()
 }
 
 func deviceName(d meshcentral.Device) string {

@@ -520,6 +520,13 @@ var demoDevices = []struct {
 	{"7", "Lab", "Build Server", "build-01", "203.0.113.70", oses[6], 1},
 }
 
+// demoSessions are who has sessions open on the demo devices, by ID, the
+// screenshots' user being alice.
+var demoSessions = map[string]string{
+	"1": `{"terminal": {"user//bob": 1}, "tcp": {"user//alice": 2}}`,
+	"2": `{"kvm": {"user//carol": 1}, "files": {"user//carol": 1}}`,
+}
+
 const demoShell = "\x1b[1;32malice@lab-bench-1\x1b[0m:\x1b[1;34m~\x1b[0m$ uname -sr\r\n" +
 	"Linux 6.12.0\r\n\r\n" +
 	"\x1b[1;32malice@lab-bench-1\x1b[0m:\x1b[1;34m~\x1b[0m$ systemctl status sshd --no-pager\r\n" +
@@ -583,6 +590,7 @@ func control(w http.ResponseWriter, r *http.Request) {
 		return c.WriteMessage(websocket.TextMessage, b)
 	}
 	send(map[string]string{"action": "serverinfo"})
+	send(map[string]any{"action": "userinfo", "userinfo": map[string]string{"_id": "user//" + user, "name": user}})
 
 	// Node events once the device list went out.
 	done := make(chan struct{})
@@ -662,6 +670,11 @@ func control(w http.ResponseWriter, r *http.Request) {
 				for _, d := range demoDevices {
 					nodes[d.group] = append(nodes[d.group], map[string]any{"_id": d.id, "rname": d.hostname, "name": d.name,
 						"osdesc": d.os, "ip": d.ip, "conn": d.power, "pwr": d.power})
+					if ss, ok := demoSessions[d.id]; ok {
+						var v any
+						json.Unmarshal([]byte(ss), &v)
+						nodes[d.group][len(nodes[d.group])-1]["sessions"] = v
+					}
 				}
 			} else {
 				for i := range *nDevices {

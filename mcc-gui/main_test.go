@@ -97,6 +97,48 @@ func TestDeviceBarFits(t *testing.T) {
 	})
 }
 
+// Sessions follow their events, survive device edits, end with the agent
+// and show in the row and an open details tab.
+func TestSessionEvents(t *testing.T) {
+	ui(t, func() {
+		d := meshcentral.Device{Id: "a", MeshID: "m", Group: "G", Name: "a", Conn: 1, Pwr: 1}
+		setDevices([]meshcentral.Device{d})
+		setConnected(true)
+		dv := &detailsTab{d: d}
+		dv.build()
+		dv.info = &meshcentral.DeviceInfo{Node: map[string]interface{}{"_id": "a", "name": "a"}}
+		detailsTabs = append(detailsTabs, dv)
+		defer func() { detailsTabs = nil }()
+
+		bob := []meshcentral.Session{{Kind: "Terminal", User: "user//bob", Count: 2}}
+		onNodeEvent(meshcentral.NodeEvent{Action: "devicesessions", NodeID: "a", Sessions: bob})
+		flushNodeEvents()
+		if rd := treeRowData("a"); rd.badge != "bob" || strings.Contains(rd.sub, "bob") {
+			t.Errorf("row: %+v", rd)
+		}
+		if tip := sessionsTip("a"); !strings.Contains(tip, "Terminal: bob ×2") {
+			t.Errorf("tooltip: %q", tip)
+		}
+		if text := dv.view.ToPlainText(); !strings.Contains(text, "Terminal") || !strings.Contains(text, "bob ×2") {
+			t.Errorf("details: %q", text)
+		}
+
+		edited := d
+		edited.DisplayName = "Renamed"
+		onNodeEvent(meshcentral.NodeEvent{Action: "changenode", NodeID: "a", Device: &edited})
+		flushNodeEvents()
+		if len(devices[0].Sessions) != 1 {
+			t.Error("an edit dropped the sessions")
+		}
+
+		onNodeEvent(meshcentral.NodeEvent{Action: "nodeconnect", NodeID: "a", Conn: 0, Pwr: 0})
+		flushNodeEvents()
+		if devices[0].Sessions != nil || dv.info.Sessions != nil {
+			t.Errorf("sessions outlived the agent: %+v %+v", devices[0].Sessions, dv.info.Sessions)
+		}
+	})
+}
+
 func TestNodeEventsNeedConnection(t *testing.T) {
 	ui(t, func() {
 		setDevices([]meshcentral.Device{{Id: "a", MeshID: "m", Group: "G", Name: "a", Pwr: 1}})

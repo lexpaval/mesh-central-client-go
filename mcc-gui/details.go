@@ -126,10 +126,20 @@ func (dv *detailsTab) load() {
 	}()
 }
 
+// detailsSessions shows a device's new sessions in its details tab, if open.
+func detailsSessions(id string, sessions []meshcentral.Session) {
+	for _, dv := range detailsTabs {
+		if dv.d.Id == id && dv.info != nil {
+			dv.info.Sessions = sessions
+			dv.render()
+		}
+	}
+}
+
 // sectionIcons go before the section titles. The operating system gets
 // the device's, as in the device list.
 var sectionIcons = map[string]string{
-	"General": "circle-info", "Security": "shield-halved", "Mesh Agent": "satellite-dish", "Networking": "network-wired",
+	"General": "circle-info", "Sessions": "user-check", "Security": "shield-halved", "Mesh Agent": "satellite-dish", "Networking": "network-wired",
 	"BIOS": "gears", "Motherboard": "microchip", "System": "computer", "TPM": "key", "Battery": "battery-three-quarters",
 	"Memory": "memory", "Storage": "hard-drive", "Storage Volumes": "database",
 }
