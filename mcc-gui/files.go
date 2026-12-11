@@ -150,7 +150,7 @@ var filesTabs []*filesTab
 // openFilesTab opens a tab browsing d's files, from the root, asking its
 // user first as c says.
 func openFilesTab(d meshcentral.Device, c consent) {
-	if noAgent(d) {
+	if noAgent(d) || lacks(d, meshcentral.CapFiles, "file access") {
 		return
 	}
 	ft := &filesTab{d: d, c: c, name: deviceName(d)}

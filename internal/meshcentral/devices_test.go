@@ -166,7 +166,7 @@ func TestHandleEventCommand(t *testing.T) {
 		`{"action":"event","event":{"action":"nodeconnect","nodeid":"node//1","conn":1,"pwr":1}}`,
 		// Edits from the web UI only name the device inside node.
 		`{"action":"event","event":{"action":"changenode","node":{"_id":"node//2","meshid":"mesh//1","name":"Bench","rname":"bench","osdesc":"Fedora","ip":"192.0.2.1",` +
-			`"desc":"Rack 2","tags":["lab","ci"],"users":["alice"],"agent":{"id":6,"ver":0,"tag":"rack"},"intelamt":{"state":2},"wsc":{"antiVirus":"OK","firewall":"OFF"}}}}`,
+			`"desc":"Rack 2","tags":["lab","ci"],"users":["alice"],"agent":{"id":6,"ver":0,"tag":"rack","caps":15},"intelamt":{"state":2},"wsc":{"antiVirus":"OK","firewall":"OFF"}}}}`,
 		`{"action":"event","event":{"action":"changenode","nodeid":"node//3"}}`,
 		`{"action":"event","event":{"action":"addnode","node":{"_id":"node//4","name":"No group"}}}`,
 		`{"action":"event","event":{"action":"servertimelinestats"}}`,
@@ -185,7 +185,7 @@ func TestHandleEventCommand(t *testing.T) {
 		t.Errorf("nodeconnect: %+v", e)
 	}
 	want := Device{Id: "node//2", Name: "bench", DisplayName: "Bench", OS: "Fedora", IP: "192.0.2.1", MeshID: "mesh//1", Group: "Lab",
-		Desc: "Rack 2", Tags: []string{"lab", "ci"}, Users: []string{"alice"}, Agent: true, AgentTag: "rack", AMT: true, AMTState: "2",
+		Desc: "Rack 2", Tags: []string{"lab", "ci"}, Users: []string{"alice"}, Agent: true, AgentTag: "rack", Caps: 15, AMT: true, AMTState: "2",
 		WSC: &WSC{AV: "OK", Firewall: "OFF"}}
 	if e := got[1]; e.NodeID != "node//2" || e.Device == nil || !reflect.DeepEqual(*e.Device, want) {
 		t.Errorf("changenode with node: %+v %+v", e, e.Device)
@@ -195,5 +195,19 @@ func TestHandleEventCommand(t *testing.T) {
 	}
 	if e := got[3]; e.Device != nil {
 		t.Errorf("addnode without a group: %+v", e.Device)
+	}
+}
+
+func TestParseNodeCaps(t *testing.T) {
+	headless, _ := parseNode("mesh//a", map[string]any{"_id": "node//1", "agent": map[string]any{"caps": 14.0}})
+	if headless.Can(CapDesktop) || !headless.Can(CapTerminal) || !headless.Can(CapFiles) {
+		t.Errorf("headless agent %+v", headless)
+	}
+	unreported, _ := parseNode("mesh//a", map[string]any{"_id": "node//2", "agent": map[string]any{}})
+	if unreported.Caps != -1 || !unreported.Can(CapDesktop) {
+		t.Errorf("agent without caps %+v", unreported)
+	}
+	if (Device{Local: true}).Can(CapTerminal) {
+		t.Error("a device without an agent can't open a terminal")
 	}
 }

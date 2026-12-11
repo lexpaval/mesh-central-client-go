@@ -31,12 +31,29 @@ type Device struct {
 	UPNUsers    []string // the same users by principal name
 	Agent       bool     // has a mesh agent
 	AgentTag    string
+	Caps        int       // what the agent can open, Cap*; -1 where it reported none
 	AMT         bool      // has Intel AMT
 	AMTState    string    // Intel AMT's state number
 	WSC         *WSC      // nil where unreported
 	Sessions    []Session // open connections to the agent, by kind and user
 	Local       bool      // in a group of devices without an agent, reached by the server or a relay agent
 	SSHSaved    bool      // the server keeps an SSH login to the device for this user
+}
+
+// The agent's capabilities, its agent.caps bits.
+const (
+	CapDesktop  = 1
+	CapTerminal = 2
+	CapFiles    = 4
+)
+
+// Can says whether d's agent can open c, a Cap*. As the web UI does,
+// without a report it's taken as able; a device without an agent can't.
+func (d Device) Can(c int) bool {
+	if d.Local {
+		return false
+	}
+	return !d.Agent || d.Caps < 0 || d.Caps&c != 0
 }
 
 // WSC is the Windows Security Center's state, "OK" or a problem.

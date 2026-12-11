@@ -487,14 +487,20 @@ func buildUI() *qt.QWidget {
 			openShell(d, 1, consent{})
 		}
 	}))
-	action("Desktop", "display", "Show and control the device's screen", withDevice(func(d meshcentral.Device) { openDesktop(d, consent{}) }))
-	action("Files", "folder", "Browse, transfer and edit the device's files", withDevice(func(d meshcentral.Device) { openFilesTab(d, consent{}) }))
+	deskAct := action("Desktop", "display", "Show and control the device's screen", withDevice(func(d meshcentral.Device) { openDesktop(d, consent{}) }))
+	filesAct := action("Files", "folder", "Browse, transfer and edit the device's files", withDevice(func(d meshcentral.Device) { openFilesTab(d, consent{}) }))
 	var consentAct *qt.QAction
 	consentAct = action("User consent", "user-check", "Open the desktop, a shell or files asking the device's user first, or with a privacy bar on its screen", withDevice(func(d meshcentral.Device) {
 		if !noAgent(d) {
 			popupFor(consentMenu(d, nil), consentAct)
 		}
 	}))
+	capActs = []capAct{
+		{shellAct, meshcentral.CapTerminal, shellAct.ToolTip()},
+		{deskAct, meshcentral.CapDesktop, deskAct.ToolTip()},
+		{filesAct, meshcentral.CapFiles, filesAct.ToolTip()},
+		{consentAct, 0, consentAct.ToolTip()},
+	}
 	action("Details", "circle-info", "Show the device's details: system, hardware and network", withDevice(openDetails))
 	action("Run command", "play", "Run a command on the device", showRunCommand)
 	action("Add route", "plus", "Forward a local port to the device", showAddRoute)
@@ -725,6 +731,7 @@ func buildTree() {
 		if sel := deviceTree.SelectedItems(); len(sel) > 0 {
 			selectedID = sel[0].Data(0, int(qt.UserRole)).ToString()
 		}
+		updateDeviceBar()
 	})
 	// A group row isn't a device, clicking it folds the group instead.
 	deviceTree.OnItemClicked(func(item *qt.QTreeWidgetItem, _ int) {
@@ -784,14 +791,19 @@ func buildTree() {
 			m.Popup(gp)
 			return
 		}
-		if strings.Contains(strings.ToLower(d.OS), "windows") {
-			m.AddAction2(icon("terminal"), "Command prompt").OnTriggered(func() { openShell(d, 1, consent{}) })
-			m.AddAction2(icon("terminal"), "PowerShell").OnTriggered(func() { openShell(d, 6, consent{}) })
-		} else {
-			m.AddAction2(icon("terminal"), "Shell").OnTriggered(func() { openShell(d, 1, consent{}) })
+		add := func(ic, text string, c int, f func()) {
+			a := m.AddAction2(icon(ic), text)
+			a.SetEnabled(d.Can(c))
+			a.OnTriggered(f)
 		}
-		m.AddAction2(icon("folder"), "Files").OnTriggered(func() { openFilesTab(d, consent{}) })
-		m.AddAction2(icon("display"), "Desktop").OnTriggered(func() { openDesktop(d, consent{}) })
+		if strings.Contains(strings.ToLower(d.OS), "windows") {
+			add("terminal", "Command prompt", meshcentral.CapTerminal, func() { openShell(d, 1, consent{}) })
+			add("terminal", "PowerShell", meshcentral.CapTerminal, func() { openShell(d, 6, consent{}) })
+		} else {
+			add("terminal", "Shell", meshcentral.CapTerminal, func() { openShell(d, 1, consent{}) })
+		}
+		add("folder", "Files", meshcentral.CapFiles, func() { openFilesTab(d, consent{}) })
+		add("display", "Desktop", meshcentral.CapDesktop, func() { openDesktop(d, consent{}) })
 		consentMenu(d, m)
 		m.AddAction2(icon("circle-info"), "Details").OnTriggered(func() { openDetails(d) })
 		m.AddAction2(icon("plus"), "Add route…").OnTriggered(showAddRoute)
@@ -817,6 +829,37 @@ func localDeviceMenu(m *qt.QMenu, d meshcentral.Device) {
 	m.AddAction2(icon("note-sticky"), "Notes…").OnTriggered(func() { showNotes(d.Id, deviceName(d), false) })
 	m.AddSeparator()
 	m.AddAction2(icon("copy"), "Copy node ID").OnTriggered(copyNodeID)
+}
+
+// capAct is a device bar action the selected device's agent may not offer:
+// what it opens, a meshcentral.Cap*, or 0 for any with an agent.
+type capAct struct {
+	a   *qt.QAction
+	cap int
+	tip string
+}
+
+var capActs []capAct
+
+// updateDeviceBar disables what the selected device's agent doesn't offer,
+// its tooltip says why. With no device selected they stay on, to say so.
+func updateDeviceBar() {
+	d, ok := shownDevice(selectedID)
+	for _, ca := range capActs {
+		on, tip := true, ca.tip
+		switch {
+		case !ok:
+		case d.Local:
+			on = ca.cap == meshcentral.CapTerminal // SSH
+			if !on {
+				tip = "Not available: the device has no agent"
+			}
+		case ca.cap != 0 && !d.Can(ca.cap):
+			on, tip = false, "Not available: "+capNote(ca.cap)
+		}
+		ca.a.SetEnabled(on)
+		ca.a.SetToolTip(tip)
+	}
 }
 
 func itemID(idx *qt.QModelIndex) string { return idx.DataWithRole(int(qt.UserRole)).ToString() }
@@ -1289,6 +1332,7 @@ func flushNodeEvents() {
 	} else {
 		deviceTree.Viewport().Update()
 	}
+	updateDeviceBar()
 	refreshRows()
 }
 
@@ -1297,6 +1341,7 @@ func setDevices(devs []meshcentral.Device) {
 	devices = devs
 	sortDevices()
 	applyFilter()
+	updateDeviceBar()
 }
 
 // sortDevices sorts devices by name, the order the tree shows them in.
@@ -1634,6 +1679,9 @@ type shellTab struct {
 func openShell(d meshcentral.Device, protocol int, c consent) {
 	if d.Local {
 		openWebSSH(d, false)
+		return
+	}
+	if lacks(d, meshcentral.CapTerminal, "shell") {
 		return
 	}
 	name := deviceName(d)

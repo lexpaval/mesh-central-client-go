@@ -66,7 +66,10 @@ func parseNode(meshID string, node map[string]interface{}) (d Device, ok bool) {
 		Sessions:    parseSessions(node["sessions"]),
 	}
 	if agent := obj(node["agent"]); agent != nil {
-		d.Agent, d.AgentTag = true, str(agent["tag"])
+		d.Agent, d.AgentTag, d.Caps = true, str(agent["tag"]), -1
+		if caps, ok := agent["caps"].(float64); ok {
+			d.Caps = int(caps)
+		}
 	}
 	if amt := obj(node["intelamt"]); amt != nil {
 		d.AMT, d.AMTState = true, str(amt["state"])

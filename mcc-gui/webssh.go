@@ -21,6 +21,25 @@ func noAgent(d meshcentral.Device) bool {
 	return d.Local
 }
 
+// lacks says d's agent reports it can't open c, a meshcentral.Cap*, and
+// tells the user, what naming it. Opening it anyway can crash the agent, a
+// desktop on a server without a display does. On the Qt thread.
+func lacks(d meshcentral.Device, c int, what string) bool {
+	if d.Local || d.Can(c) {
+		return false
+	}
+	showInfo("Not available", deviceName(d)+"'s agent offers no "+what+", "+capNote(c)+".")
+	return true
+}
+
+// capNote says why an agent may not offer c.
+func capNote(c int) string {
+	if c == meshcentral.CapDesktop {
+		return "it found no display to show, as on a server without a graphical session"
+	}
+	return "it's turned off or unsupported on the device"
+}
+
 // openWebSSH opens a tab with an SSH session to d, a device without an
 // agent, which the server logs in to with the login it keeps for the user
 // or one asked for. askLogin asks even if it keeps one.

@@ -150,7 +150,7 @@ var fullscreenDesktop *desktopTab
 // openDesktop opens a tab with d's screen, asking its user first or showing
 // a privacy bar as c says, also when it reconnects.
 func openDesktop(d meshcentral.Device, c consent) {
-	if noAgent(d) {
+	if noAgent(d) || lacks(d, meshcentral.CapDesktop, "desktop") {
 		return
 	}
 	dt := &desktopTab{d: d, c: c, name: deviceName(d), down: map[uint64]sentKey{}}
