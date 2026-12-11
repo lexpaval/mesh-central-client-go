@@ -72,6 +72,12 @@ func connect(insecure, debug bool) {
 // prefix added if missing and is checked against the server's device list.
 // Returns the resolved nodeID.
 func resolveNodeID(nodeID string, insecure, debug bool) string {
+	return resolveDevice(nodeID, insecure, debug).Id
+}
+
+// resolveDevice is resolveNodeID's device, only its ID when the device list
+// couldn't be loaded.
+func resolveDevice(nodeID string, insecure, debug bool) meshcentral.Device {
 	if nodeID != "" {
 		nodeID = normalizeNodeID(nodeID)
 	}
@@ -84,8 +90,12 @@ func resolveNodeID(nodeID string, insecure, debug bool) string {
 	} else {
 		checkNodeID(nodeID, devices)
 	}
-
-	return nodeID
+	for _, d := range devices {
+		if d.Id == nodeID {
+			return d
+		}
+	}
+	return meshcentral.Device{Id: nodeID}
 }
 
 // normalizeNodeID accepts a bare ID as shown in the web UI (e.g. in gotonode=)

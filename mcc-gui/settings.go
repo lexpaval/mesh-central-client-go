@@ -136,6 +136,10 @@ func fusionPalette(dark bool) *qt.QPalette {
 
 // openDefault runs the double-click (and Enter) action on d.
 func openDefault(d meshcentral.Device) {
+	if d.Local && pref("deviceAction") != "details" { // SSH is all it has
+		openWebSSH(d, false)
+		return
+	}
 	switch pref("deviceAction") {
 	case "files":
 		openFilesTab(d, consent{})

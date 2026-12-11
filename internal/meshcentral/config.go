@@ -35,6 +35,8 @@ type Device struct {
 	AMTState    string    // Intel AMT's state number
 	WSC         *WSC      // nil where unreported
 	Sessions    []Session // open connections to the agent, by kind and user
+	Local       bool      // in a group of devices without an agent, reached by the server or a relay agent
+	SSHSaved    bool      // the server keeps an SSH login to the device for this user
 }
 
 // WSC is the Windows Security Center's state, "OK" or a problem.
@@ -65,6 +67,7 @@ type Settings struct {
 	DeviceQueryState      int
 	deviceChan            chan struct{}
 	groups                map[string]string // mesh ID -> device group name
+	groupTypes            map[string]int    // mesh ID -> group type, as groups
 	groupList             []Group           // the same groups with their types, guarded by deviceMu
 	serverInfo            serverInfo        // guarded by deviceMu
 	groupChan             chan struct{}

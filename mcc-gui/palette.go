@@ -265,6 +265,15 @@ func paletteActions(d meshcentral.Device) []paletteRow {
 		return paletteRow{rowData: rowData{title: title, icon: ic, inline: true}, run: run}
 	}
 	var rows []paletteRow
+	if d.Local {
+		rows = append(rows, act("SSH", "terminal", func() { openWebSSH(d, false) }))
+		if d.SSHSaved {
+			rows = append(rows, act("SSH with another login…", "terminal", func() { openWebSSH(d, true) }),
+				act("Forget SSH login…", "trash-can", func() { forgetSSHLogin(d) }))
+		}
+		return append(rows, act("Details", "circle-info", func() { openDetails(d) }),
+			act("Notes…", "note-sticky", func() { showNotes(d.Id, name, false) }))
+	}
 	if strings.Contains(strings.ToLower(d.OS), "windows") {
 		rows = append(rows, act("Command prompt", "terminal", func() { openShell(d, 1, consent{}) }),
 			act("PowerShell", "terminal", func() { openShell(d, 6, consent{}) }))

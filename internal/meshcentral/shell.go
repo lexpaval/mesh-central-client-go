@@ -343,18 +343,6 @@ func StartShell(nodeID string, protocol int, ask bool) {
 	}
 	defer term.Restore(fd, oldState)
 
-	in := readerFunc(func(p []byte) (int, error) {
-		n, err := os.Stdin.Read(p)
-		if i := bytes.IndexByte(p[:n], exitKey); i >= 0 {
-			fmt.Fprint(os.Stderr, "\r\n[exit] Detected Ctrl-]\r\n")
-			return i, io.EOF
-		}
-		return n, err
-	})
-	size := func() (int, int) {
-		cols, rows, _ := term.GetSize(int(os.Stdout.Fd()))
-		return cols, rows
-	}
 	var once sync.Once
 	waiting := false
 	ev := SessionEvents{
@@ -372,9 +360,26 @@ func StartShell(nodeID string, protocol int, ask bool) {
 			}
 		},
 	}
-	if err := RunShell(nodeID, protocol, ask, in, os.Stdout, size, nil, ev); err != nil {
+	if err := RunShell(nodeID, protocol, ask, stdinUntilExit(), os.Stdout, stdoutSize, nil, ev); err != nil {
 		fmt.Fprintf(os.Stderr, "\r\n%v\r\n", err)
 	}
+}
+
+// stdinUntilExit reads the terminal until Ctrl-].
+func stdinUntilExit() io.Reader {
+	return readerFunc(func(p []byte) (int, error) {
+		n, err := os.Stdin.Read(p)
+		if i := bytes.IndexByte(p[:n], exitKey); i >= 0 {
+			fmt.Fprint(os.Stderr, "\r\n[exit] Detected Ctrl-]\r\n")
+			return i, io.EOF
+		}
+		return n, err
+	})
+}
+
+func stdoutSize() (cols, rows int) {
+	cols, rows, _ = term.GetSize(int(os.Stdout.Fd()))
+	return cols, rows
 }
 
 type readerFunc func([]byte) (int, error)

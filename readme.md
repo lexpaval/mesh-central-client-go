@@ -28,6 +28,7 @@ One login covers every device. The desktop app and the CLI share profiles, crede
 | Files: browse, upload, download, move, copy, delete, edit in place | ✓ | ✓ |
 | TCP port forwarding to the device or any host it can reach, IPv4 and IPv6 | ✓ | ✓ |
 | SSH, direct or as an OpenSSH `ProxyCommand` | ✓ | ✓ |
+| SSH to devices without an agent, with the login the server keeps | ✓ | ✓ |
 | Device details: system, hardware, network, security status | ✓ | ✓ |
 | Who else is connected: desktop, shell, files and route sessions from any tool or the web UI | ✓ | ✓ |
 | Power: wake-on-LAN, sleep, restart, power off | ✓ | ✓ |
@@ -62,6 +63,8 @@ One login covers every device. The desktop app and the CLI share profiles, crede
 </picture>
 
 **Routes.** Add as many port forwards per device as needed; each starts and stops on its own and reopens on the same local port at the next connect. **Open** launches the matching client: the browser for web ports, `ssh` in a terminal, and `mstsc` or the system's `rdp://` handler for RDP. **Copy** gives the device's node ID, or a ready `~/.ssh/config` block for `ssh` and VS Code Remote-SSH.
+
+**Devices without an agent.** Devices in a "Local devices" group show as online, since nothing reports their state, with their address and "no agent". Double-click or **SSH** opens a terminal tab where the server logs in to the device itself, as the web UI's SSH does. It uses the login the server keeps for you, or asks for a user and a password or private key and can save it on the server. The device's menu offers **SSH with another login** and **Forget SSH login**. The server needs `"ssh": true` in its domain settings.
 
 **Details.** What the web UI's General and Details tabs show: group, tags, logged-in users, open sessions, security status (firewall, antivirus, updates), operating system, agent, network interfaces, BIOS, TPM, memory, disks and battery.
 
@@ -99,9 +102,10 @@ mcc shell -i <nodeid>                       # bash on Linux/macOS, cmd on Window
 mcc shell -i <nodeid> --powershell
 mcc shell -i <nodeid> --ask                 # The device's user allows access first
 
-mcc ssh -i <nodeid>                         # SSH to the device
+mcc ssh -i <nodeid>                         # SSH to the device; without an agent, the server's SSH with its saved login
 mcc ssh user@192.0.2.10 -i <nodeid>         # SSH to a host the device can reach
 mcc ssh -i <nodeid> --proxy                 # stdio mode for ProxyCommand
+mcc ssh admin -i <nodeid> --key ~/.ssh/id_ed25519 --save   # No agent: log in with this key, save it on the server
 
 mcc route -L 8080:127.0.0.1:80 -i <nodeid>  # Forward local 8080 to port 80 on the device
 mcc route -L 80                             # Pick the device interactively, random local port

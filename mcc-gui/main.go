@@ -491,7 +491,9 @@ func buildUI() *qt.QWidget {
 	action("Files", "folder", "Browse, transfer and edit the device's files", withDevice(func(d meshcentral.Device) { openFilesTab(d, consent{}) }))
 	var consentAct *qt.QAction
 	consentAct = action("User consent", "user-check", "Open the desktop, a shell or files asking the device's user first, or with a privacy bar on its screen", withDevice(func(d meshcentral.Device) {
-		popupFor(consentMenu(d, nil), consentAct)
+		if !noAgent(d) {
+			popupFor(consentMenu(d, nil), consentAct)
+		}
 	}))
 	action("Details", "circle-info", "Show the device's details: system, hardware and network", withDevice(openDetails))
 	action("Run command", "play", "Run a command on the device", showRunCommand)
@@ -777,6 +779,11 @@ func buildTree() {
 			return
 		}
 		deviceTree.SetCurrentItem(item)
+		if d.Local {
+			localDeviceMenu(m, d)
+			m.Popup(gp)
+			return
+		}
 		if strings.Contains(strings.ToLower(d.OS), "windows") {
 			m.AddAction2(icon("terminal"), "Command prompt").OnTriggered(func() { openShell(d, 1, consent{}) })
 			m.AddAction2(icon("terminal"), "PowerShell").OnTriggered(func() { openShell(d, 6, consent{}) })
@@ -796,6 +803,20 @@ func buildTree() {
 		m.AddAction2(icon("file-code"), "Copy SSH config…").OnTriggered(showSSHConfig)
 		m.Popup(gp)
 	})
+}
+
+// localDeviceMenu fills m for d, a device without an agent: SSH, details
+// and notes.
+func localDeviceMenu(m *qt.QMenu, d meshcentral.Device) {
+	m.AddAction2(icon("terminal"), "SSH").OnTriggered(func() { openWebSSH(d, false) })
+	if d.SSHSaved {
+		m.AddAction2(icon("terminal"), "SSH with another login…").OnTriggered(func() { openWebSSH(d, true) })
+		m.AddAction2(icon("trash-can"), "Forget SSH login…").OnTriggered(func() { forgetSSHLogin(d) })
+	}
+	m.AddAction2(icon("circle-info"), "Details").OnTriggered(func() { openDetails(d) })
+	m.AddAction2(icon("note-sticky"), "Notes…").OnTriggered(func() { showNotes(d.Id, deviceName(d), false) })
+	m.AddSeparator()
+	m.AddAction2(icon("copy"), "Copy node ID").OnTriggered(copyNodeID)
 }
 
 func itemID(idx *qt.QModelIndex) string { return idx.DataWithRole(int(qt.UserRole)).ToString() }
@@ -1211,7 +1232,7 @@ func flushNodeEvents() {
 		i, known := deviceIdx[e.NodeID]
 		switch {
 		case e.Action == "nodeconnect":
-			if !known {
+			if !known || devices[i].Local { // taken as on, nothing reports its state
 				continue
 			}
 			d := &devices[i]
@@ -1544,6 +1565,9 @@ func treeRowData(id string) rowData {
 		sub:   strings.Join(slices.DeleteFunc([]string{d.Name, d.IP, d.OS}, func(s string) bool { return s == "" }), " · "),
 		icon:  osIconName(d.OS),
 	}
+	if d.Local {
+		rd.sub = strings.TrimPrefix(rd.sub+" · no agent", " · ")
+	}
 	if d.Pwr == 0 {
 		rd.muted, rd.iconOff = true, true
 		rd.sub = "offline · " + rd.sub
@@ -1608,6 +1632,10 @@ type shellTab struct {
 // default shell, 6 PowerShell. It asks d's user first as c says, also when
 // it reconnects.
 func openShell(d meshcentral.Device, protocol int, c consent) {
+	if d.Local {
+		openWebSSH(d, false)
+		return
+	}
 	name := deviceName(d)
 	t := newTerm()
 	resize := make(chan struct{}, 1)
@@ -1642,27 +1670,7 @@ func openShell(d meshcentral.Device, protocol int, c consent) {
 		},
 	}
 	go func() {
-		err := meshcentral.RunShell(d.Id, protocol, c.Ask, t.in, t, t.Size, resize, ev)
-		msg := "\r\n[session closed]\r\n"
-		if err != nil {
-			msg = fmt.Sprintf("\r\n[%v]\r\n", err)
-		}
-		t.Write([]byte(msg))
-		t.finish()
-		mainthread.Start(func() {
-			if !t.closed {
-				closedTitle := title
-				if st.recorded {
-					closedTitle += " · recorded"
-				}
-				tabs.SetTabText(tabs.IndexOf(t.w), closedTitle+" · closed")
-			}
-		})
-		if err != nil {
-			logf("%s: shell ended: %v", name, err)
-		} else {
-			logf("%s: shell closed", name)
-		}
+		shellEnded(st, name, "shell", meshcentral.RunShell(d.Id, protocol, c.Ask, t.in, t, t.Size, resize, ev))
 	}()
 
 	shells = append(shells, st)
@@ -1670,6 +1678,32 @@ func openShell(d meshcentral.Device, protocol int, c consent) {
 	t.w.SetFocus()
 	logf("%s: shell opened%s", name, c.suffix())
 	recordRecent(recentAction{Kind: "shell", NodeID: d.Id, Device: name, Protocol: protocol, consent: c})
+}
+
+// shellEnded marks st's tab closed once its session ended, err set if it
+// failed. Off the Qt thread.
+func shellEnded(st *shellTab, name, kind string, err error) {
+	t := st.t
+	msg := "\r\n[session closed]\r\n"
+	if err != nil {
+		msg = fmt.Sprintf("\r\n[%v]\r\n", err)
+	}
+	t.Write([]byte(msg))
+	t.finish()
+	mainthread.Start(func() {
+		if !t.closed {
+			closedTitle := st.title
+			if st.recorded {
+				closedTitle += " · recorded"
+			}
+			tabs.SetTabText(tabs.IndexOf(t.w), closedTitle+" · closed")
+		}
+	})
+	if err != nil {
+		logf("%s: %s ended: %v", name, kind, err)
+	} else {
+		logf("%s: %s closed", name, kind)
+	}
 }
 
 // agentNotices logs the agent's status messages on a session, and that
@@ -1721,6 +1755,9 @@ func showAddRoute() {
 
 // showAddRouteFor asks for a route to d and starts it.
 func showAddRouteFor(d meshcentral.Device) {
+	if noAgent(d) {
+		return
+	}
 	name := deviceName(d)
 	f := newForm("Route to "+name, "Start")
 	choices := routeChoices()
@@ -1891,6 +1928,9 @@ func showRunCommand() {
 
 // showRunCommandFor asks to run a command on d, filled in with command.
 func showRunCommandFor(d meshcentral.Device, command string, runAsUser bool) {
+	if noAgent(d) {
+		return
+	}
 	f := newForm("Run on "+deviceName(d), "Run")
 	cmd := f.entry("Command", "", "e.g. systemctl restart myservice", func(s string) error {
 		if strings.TrimSpace(s) == "" {

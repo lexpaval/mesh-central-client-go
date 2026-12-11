@@ -31,6 +31,10 @@ type Group struct {
 // GroupAgent is the type of the groups agents can be added to.
 const GroupAgent = 2
 
+// GroupLocal is the type of the groups of devices without an agent, which
+// the server reaches itself or through a relay device's agent.
+const GroupLocal = 3
+
 // serverInfo is what the server's serverinfo says that agent installs use.
 type serverInfo struct {
 	name          string // its DNS name, the certificate's

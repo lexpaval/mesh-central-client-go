@@ -1,6 +1,7 @@
 package meshcentral
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -73,11 +74,18 @@ func parseNode(meshID string, node map[string]interface{}) (d Device, ok bool) {
 	if wsc := obj(node["wsc"]); wsc != nil {
 		d.WSC = &WSC{str(wsc["antiVirus"]), str(wsc["autoUpdate"]), str(wsc["firewall"])}
 	}
+	// Without an agent nothing reports the device's state, it's taken as on,
+	// as the web UI offers to connect to it. Its address is its host.
+	if num("mtype") == GroupLocal || settings.groupTypes[meshID] == GroupLocal {
+		d.Local, d.Pwr = true, 1
+		d.IP = cmp.Or(d.IP, text("host"))
+	}
+	d.SSHSaved = num("ssh") != 0 // the kind of login, only for this user
 	return d, d.Id != ""
 }
 
 func handleMeshesCommand(command map[string]interface{}) {
-	groups := map[string]string{}
+	groups, types := map[string]string{}, map[string]int{}
 	var list []Group
 	meshes, _ := command["meshes"].([]interface{})
 	for _, m := range meshes {
@@ -85,10 +93,10 @@ func handleMeshesCommand(command map[string]interface{}) {
 		id, _ := mesh["_id"].(string)
 		name, _ := mesh["name"].(string)
 		mtype, _ := mesh["mtype"].(float64)
-		groups[id] = name
+		groups[id], types[id] = name, int(mtype)
 		list = append(list, Group{ID: id, Name: name, Type: int(mtype)})
 	}
-	settings.groups = groups
+	settings.groups, settings.groupTypes = groups, types
 	settings.deviceMu.Lock()
 	defer settings.deviceMu.Unlock()
 	settings.groupList = list

@@ -21,7 +21,7 @@ import (
 // recentAction is a shell, files or desktop tab, route or command used on a
 // device.
 type recentAction struct {
-	Kind        string // "shell", "files", "desktop", "route" or "command"
+	Kind        string // "shell", "ssh" (no agent), "files", "desktop", "route" or "command"
 	NodeID      string
 	Device      string // its name when last used, for devices not loaded
 	Protocol    int    `json:",omitempty"` // shell: 1 default, 6 PowerShell
@@ -215,6 +215,8 @@ func recentRowData(a *recentAction) rowData {
 		if a.Protocol == 6 {
 			what = "PowerShell"
 		}
+	case "ssh":
+		what, ic = "SSH", "terminal"
 	case "files":
 		what, ic = "Files", "folder"
 	case "desktop":
@@ -272,6 +274,8 @@ func replayRecent(a *recentAction) {
 	switch a.Kind {
 	case "shell":
 		openShell(d, a.Protocol, a.consent)
+	case "ssh":
+		openWebSSH(d, false)
 	case "files":
 		openFilesTab(d, a.consent)
 	case "desktop":
