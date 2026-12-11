@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -29,6 +30,41 @@ func Join(parts ...string) string {
 	return strings.Join(x, "/")
 }
 
+// The agent's consent flags that have it ask the local user first.
+const (
+	consentDesktop = 0x08
+	consentFiles   = 0x20
+)
+
+// options reads the viewer's options messages up to the protocol, as
+// meshcore.js does, passing each to seen (may be nil). If they ask the local
+// user (flag), msgs is the agent's message for that, which the user then
+// allows. Anything else ends the tunnel.
+func options(c *websocket.Conn, protocol string, flag int, seen func([]byte)) (msgs []string, err error) {
+	for {
+		_, m, err := c.ReadMessage()
+		if err != nil {
+			return nil, err
+		}
+		if string(m) == protocol {
+			return msgs, nil
+		}
+		var o struct {
+			Type    string `json:"type"`
+			Consent int    `json:"consent"`
+		}
+		if json.Unmarshal(m, &o) != nil || o.Type != "options" {
+			return nil, errors.New("not an options message")
+		}
+		if seen != nil {
+			seen(m)
+		}
+		if o.Consent&flag != 0 {
+			msgs = []string{"Waiting for user to grant access..."}
+		}
+	}
+}
+
 // Files serves the device side of a relay tunnel as a Linux agent's files
 // channel (meshcore.js, protocol 5) on root: it joins with "c", replies in
 // binary or text frames like the agent, and sends no reply and swallows the
@@ -49,16 +85,20 @@ func Files(root string, consent ...string) http.HandlerFunc {
 		reply := func(v any) { b, _ := json.Marshal(v); c.WriteMessage(websocket.BinaryMessage, b) }
 
 		c.WriteMessage(websocket.TextMessage, []byte("c"))
-		if _, m, err := c.ReadMessage(); err != nil || string(m) != "5" {
+		msgs, err := options(c, "5", consentFiles, nil)
+		if err != nil {
 			return
 		}
-		for i, msg := range consent {
+		if msgs == nil {
+			msgs = consent
+		}
+		for i, msg := range msgs {
 			c.WriteMessage(websocket.TextMessage, []byte(`{"ctrlChannel":"102938","type":"console","msg":"`+msg+`","msgid":`+string(rune('1'+i))+`}`))
 		}
-		if len(consent) > 1 {
+		if len(msgs) > 1 {
 			return
 		}
-		if len(consent) == 1 { // allowed: the agent takes its message back, as meshcore.js does
+		if len(msgs) == 1 { // allowed: the agent takes its message back, as meshcore.js does
 			c.WriteMessage(websocket.TextMessage, []byte(`{"ctrlChannel":"102938","type":"console","msg":null,"msgid":0}`))
 		}
 

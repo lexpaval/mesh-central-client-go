@@ -84,15 +84,57 @@ func TestDeviceBarFits(t *testing.T) {
 		})
 		return named
 	}
-	if named := labels(700); len(named) != 7 {
+	if named := labels(700); len(named) != 8 {
 		t.Errorf("wide, named %v", named)
 	}
-	if named := labels(350); len(named) == 0 || len(named) == 7 || named[0] != "Shell" {
+	if named := labels(350); len(named) == 0 || len(named) == 8 || named[0] != "Shell" {
 		t.Errorf("narrower, named %v", named)
 	}
 	mainthread.Wait(func() {
 		if w := devicePane.MinimumSizeHint().Width(); w > 300 {
 			t.Errorf("the device list is at least %d px wide", w)
+		}
+	})
+}
+
+// Sessions follow their events, survive device edits, end with the agent
+// and show in the row and an open details tab.
+func TestSessionEvents(t *testing.T) {
+	ui(t, func() {
+		d := meshcentral.Device{Id: "a", MeshID: "m", Group: "G", Name: "a", Conn: 1, Pwr: 1}
+		setDevices([]meshcentral.Device{d})
+		setConnected(true)
+		dv := &detailsTab{d: d}
+		dv.build()
+		dv.info = &meshcentral.DeviceInfo{Node: map[string]interface{}{"_id": "a", "name": "a"}}
+		detailsTabs = append(detailsTabs, dv)
+		defer func() { detailsTabs = nil }()
+
+		bob := []meshcentral.Session{{Kind: "Terminal", User: "user//bob", Count: 2}}
+		onNodeEvent(meshcentral.NodeEvent{Action: "devicesessions", NodeID: "a", Sessions: bob})
+		flushNodeEvents()
+		if rd := treeRowData("a"); rd.badge != "bob" || strings.Contains(rd.sub, "bob") {
+			t.Errorf("row: %+v", rd)
+		}
+		if tip := sessionsTip("a"); !strings.Contains(tip, "Terminal: bob ×2") {
+			t.Errorf("tooltip: %q", tip)
+		}
+		if text := dv.view.ToPlainText(); !strings.Contains(text, "Terminal") || !strings.Contains(text, "bob ×2") {
+			t.Errorf("details: %q", text)
+		}
+
+		edited := d
+		edited.DisplayName = "Renamed"
+		onNodeEvent(meshcentral.NodeEvent{Action: "changenode", NodeID: "a", Device: &edited})
+		flushNodeEvents()
+		if len(devices[0].Sessions) != 1 {
+			t.Error("an edit dropped the sessions")
+		}
+
+		onNodeEvent(meshcentral.NodeEvent{Action: "nodeconnect", NodeID: "a", Conn: 0, Pwr: 0})
+		flushNodeEvents()
+		if devices[0].Sessions != nil || dv.info.Sessions != nil {
+			t.Errorf("sessions outlived the agent: %+v %+v", devices[0].Sessions, dv.info.Sessions)
 		}
 	})
 }
@@ -694,8 +736,8 @@ func TestShellTabs(t *testing.T) {
 		setConnected(true)
 		setDevices([]meshcentral.Device{{Id: "a", MeshID: "m", Group: "G", Name: "a", Pwr: 1}, {Id: "b", MeshID: "m", Group: "G", Name: "b", Pwr: 1}})
 		// No server, the sessions fail and say so in their tabs.
-		openShell(devices[0], 1)
-		openShell(devices[1], 6)
+		openShell(devices[0], 1, consent{})
+		openShell(devices[1], 6, consent{})
 		if tabs.Count() != 4 || tabs.TabText(3) != "b · PowerShell" || tabs.CurrentIndex() != 3 {
 			t.Errorf("%d tabs, last %q, current %d", tabs.Count(), tabs.TabText(3), tabs.CurrentIndex())
 			return
@@ -726,7 +768,7 @@ func TestFailedShellMarksTabClosed(t *testing.T) {
 	var st *shellTab
 	ui(t, func() {
 		// No control socket is connected, so the shell fails immediately.
-		openShell(meshcentral.Device{Id: "n", Name: "unavailable"}, 1)
+		openShell(meshcentral.Device{Id: "n", Name: "unavailable"}, 1, consent{})
 		st = shells[len(shells)-1]
 	})
 	t.Cleanup(func() { mainthread.Wait(func() { closeShell(st) }) })

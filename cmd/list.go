@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -71,6 +72,12 @@ func connect(insecure, debug bool) {
 // prefix added if missing and is checked against the server's device list.
 // Returns the resolved nodeID.
 func resolveNodeID(nodeID string, insecure, debug bool) string {
+	return resolveDevice(nodeID, insecure, debug).Id
+}
+
+// resolveDevice is resolveNodeID's device, only its ID when the device list
+// couldn't be loaded.
+func resolveDevice(nodeID string, insecure, debug bool) meshcentral.Device {
 	if nodeID != "" {
 		nodeID = normalizeNodeID(nodeID)
 	}
@@ -83,8 +90,12 @@ func resolveNodeID(nodeID string, insecure, debug bool) string {
 	} else {
 		checkNodeID(nodeID, devices)
 	}
-
-	return nodeID
+	for _, d := range devices {
+		if d.Id == nodeID {
+			return d
+		}
+	}
+	return meshcentral.Device{Id: nodeID}
 }
 
 // normalizeNodeID accepts a bare ID as shown in the web UI (e.g. in gotonode=)
@@ -205,20 +216,30 @@ func searchDevices(d *[]meshcentral.Device) string {
 	return nodeid
 }
 
+// printDevices prints the devices as a table, with a column of who has
+// sessions open to them when any has.
 func printDevices(d *[]meshcentral.Device) {
-	listData := [][]string{}
-	listData = append(listData, []string{"Name", "Hostname", "IP", "OS"})
+	sessions := slices.ContainsFunc(*d, func(d meshcentral.Device) bool { return len(d.Sessions) > 0 })
+	header := []string{"Name", "Hostname", "IP", "OS"}
+	if sessions {
+		header = append(header, "In use by")
+	}
+	listData := [][]string{header}
 	for _, device := range *d {
 		displayName := device.DisplayName
 		if displayName == "" {
 			displayName = "-"
 		}
-		listData = append(listData, []string{
+		row := []string{
 			displayName,
 			device.Name,
 			device.IP,
 			device.OS,
-		})
+		}
+		if sessions {
+			row = append(row, strings.Join(meshcentral.SessionUsers(device.Sessions), ", "))
+		}
+		listData = append(listData, row)
 	}
 
 	pterm.DefaultTable.WithHasHeader().WithData(listData).Render()

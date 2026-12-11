@@ -160,7 +160,7 @@ func desktopSession(t *testing.T, agent *fakeagent.DesktopAgent) (*Desktop, *des
 		t.Fatal(err)
 	}
 	ev := &desktopEvents{}
-	d, err := NewDesktop(ws, DefaultSession, ev.events())
+	d, err := NewDesktop(ws, DefaultSession, DesktopOptions{}, ev.events())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,7 +292,7 @@ func TestDesktopDropped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, err := NewDesktop(ws, DefaultSession, DesktopEvents{})
+	d, err := NewDesktop(ws, DefaultSession, DesktopOptions{}, DesktopEvents{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -418,15 +418,77 @@ func TestDesktopUserSessions(t *testing.T) {
 	}
 }
 
-// The session to show goes to the agent as options before the protocol.
-func TestDesktopSessionOption(t *testing.T) {
-	var mu sync.Mutex
-	var first []byte
-	agent := &fakeagent.DesktopAgent{Screens: map[int]*image.RGBA{1: fakeagent.DemoScreen(64, 48)}, Input: func(b []byte) {
+// The session to show, consent and lock go to the agent as options before
+// the protocol, as the web UI sends them.
+func TestDesktopOptions(t *testing.T) {
+	for _, c := range []struct {
+		session int
+		opts    DesktopOptions
+		want    string // the first message, "" for the protocol
+		asked   bool
+	}{
+		{DefaultSession, DesktopOptions{}, "", false},
+		{3, DesktopOptions{}, `{"tsid":3,"type":"options"}`, false},
+		{DefaultSession, DesktopOptions{Ask: true, Bar: true}, `{"consent":72,"type":"options"}`, true},
+		{DefaultSession, DesktopOptions{Ask: true}, `{"consent":8,"type":"options"}`, true},
+		{2, DesktopOptions{Bar: true, Lock: true}, `{"autolock":true,"consent":64,"tsid":2,"type":"options"}`, false},
+	} {
+		var mu sync.Mutex
+		var first []byte
+		var notices []string
+		agent := &fakeagent.DesktopAgent{Screens: map[int]*image.RGBA{1: fakeagent.DemoScreen(64, 48)}, Input: func(b []byte) {
+			mu.Lock()
+			defer mu.Unlock()
+			if first == nil {
+				first = append([]byte(nil), b...)
+			}
+		}}
+		srv := httptest.NewServer(agent)
+		ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http"), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, err := NewDesktop(ws, c.session, c.opts, DesktopEvents{Notice: func(s string) {
+			mu.Lock()
+			defer mu.Unlock()
+			notices = append(notices, s)
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Binary commands follow the protocol, the first comes soon.
+		deadline := time.Now().Add(3 * time.Second)
+		for {
+			mu.Lock()
+			got, n := first, len(notices)
+			mu.Unlock()
+			if got != nil && (!c.asked || n == 2) {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%+v: no input, notices %q", c, notices)
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
 		mu.Lock()
-		defer mu.Unlock()
-		if first == nil {
-			first = append([]byte(nil), b...)
+		if got := string(first); (c.want == "" && got[0] == '{') || (c.want != "" && got != c.want) {
+			t.Errorf("%+v: the agent got %q first, want %q", c, got, c.want)
+		}
+		if c.asked && (len(notices) != 2 || !strings.HasPrefix(notices[0], "Waiting") || notices[1] != "") {
+			t.Errorf("%+v: notices %q", c, notices)
+		}
+		mu.Unlock()
+		d.Close()
+		srv.Close()
+	}
+}
+
+// SetLock changes the lock on disconnect during the session.
+func TestDesktopSetLock(t *testing.T) {
+	got := make(chan string, 4)
+	agent := &fakeagent.DesktopAgent{Screens: map[int]*image.RGBA{1: fakeagent.DemoScreen(64, 48)}, Control: func(b []byte) {
+		if strings.Contains(string(b), "autolock") {
+			got <- string(b)
 		}
 	}}
 	srv := httptest.NewServer(agent)
@@ -435,22 +497,21 @@ func TestDesktopSessionOption(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, err := NewDesktop(ws, 3, DesktopEvents{})
+	d, err := NewDesktop(ws, DefaultSession, DesktopOptions{}, DesktopEvents{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	deadline := time.Now().Add(3 * time.Second)
-	for {
-		mu.Lock()
-		got := string(first)
-		mu.Unlock()
-		if got == `{"type":"options","tsid":3}` {
-			break
+	d.SetLock(true)
+	d.SetLock(false)
+	for _, want := range []string{`{"ctrlChannel":"102938","type":"autolock","value":true}`, `{"ctrlChannel":"102938","type":"autolock","value":false}`} {
+		select {
+		case m := <-got:
+			if m != want {
+				t.Fatalf("got %s, want %s", m, want)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatalf("no %s", want)
 		}
-		if got != "" || time.Now().After(deadline) {
-			t.Fatalf("the agent got %q first", got)
-		}
-		time.Sleep(5 * time.Millisecond)
 	}
 }

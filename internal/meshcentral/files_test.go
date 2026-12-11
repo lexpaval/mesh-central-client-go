@@ -31,7 +31,7 @@ func fakeFilesAgent(t *testing.T, root string, consent ...string) *websocket.Con
 
 func filesSession(t *testing.T) (*FileSession, string) {
 	root := t.TempDir()
-	s, err := NewFileSession(fakeFilesAgent(t, root), SessionEvents{})
+	s, err := NewFileSession(fakeFilesAgent(t, root), false, SessionEvents{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +208,7 @@ func TestFilesManage(t *testing.T) {
 
 func TestFilesConsentRefused(t *testing.T) {
 	var notices []string
-	s, err := NewFileSession(fakeFilesAgent(t, t.TempDir(), "Waiting for user to grant access...", "Denied"), SessionEvents{Notice: func(m string) { notices = append(notices, m) }})
+	s, err := NewFileSession(fakeFilesAgent(t, t.TempDir(), "Waiting for user to grant access...", "Denied"), false, SessionEvents{Notice: func(m string) { notices = append(notices, m) }})
 	if err != nil {
 		t.Fatal(err) // the refusal comes after the handshake
 	}
@@ -216,6 +216,21 @@ func TestFilesConsentRefused(t *testing.T) {
 		t.Fatalf("list after refusal: %v", err)
 	}
 	if len(notices) != 1 || !strings.HasPrefix(notices[0], "Waiting") {
+		t.Fatalf("notices %q", notices)
+	}
+}
+
+// Asked for, the agent asks its local user before the channel works.
+func TestFilesAsk(t *testing.T) {
+	var notices []string
+	s, err := NewFileSession(fakeFilesAgent(t, t.TempDir()), true, SessionEvents{Notice: func(m string) { notices = append(notices, m) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.List("/"); err != nil {
+		t.Fatal(err)
+	}
+	if len(notices) != 2 || !strings.HasPrefix(notices[0], "Waiting") || notices[1] != "" {
 		t.Fatalf("notices %q", notices)
 	}
 }

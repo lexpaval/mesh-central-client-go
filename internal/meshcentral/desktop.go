@@ -167,14 +167,23 @@ func UserSessions(ctx context.Context, nodeID string) ([]UserSession, error) {
 	return list, nil
 }
 
+// DesktopOptions are what a desktop session asks of the device, on top of
+// what the server's consent policy requires: the agent adds them to it, it
+// never drops one.
+type DesktopOptions struct {
+	Ask  bool // the local user allows access before the screen shows
+	Bar  bool // a privacy bar on the device's screen while the session is open, the local user can end it there
+	Lock bool // lock the device's screen when the session ends, on Windows and Linux devices; Desktop.SetLock changes it
+}
+
 // OpenDesktop opens a remote desktop session to nodeID, showing session,
 // a UserSession's ID or DefaultSession.
-func OpenDesktop(nodeID string, session int, ev DesktopEvents) (*Desktop, error) {
+func OpenDesktop(nodeID string, session int, opts DesktopOptions, ev DesktopEvents) (*Desktop, error) {
 	conn, err := dialTunnel(nodeID, 2)
 	if err != nil {
 		return nil, fmt.Errorf("unable to connect to server: %w", err)
 	}
-	d, err := NewDesktop(conn, session, ev)
+	d, err := NewDesktop(conn, session, opts, ev)
 	if err != nil {
 		conn.Close()
 		return nil, err
@@ -184,11 +193,21 @@ func OpenDesktop(nodeID string, session int, ev DesktopEvents) (*Desktop, error)
 
 // NewDesktop starts a desktop session on a relay tunnel conn that was just
 // dialed, waiting for the device to join it.
-func NewDesktop(conn *websocket.Conn, session int, ev DesktopEvents) (*Desktop, error) {
-	var options []byte
+func NewDesktop(conn *websocket.Conn, session int, opts DesktopOptions, ev DesktopEvents) (*Desktop, error) {
+	o := tunnelOptions{}
 	if session != DefaultSession {
-		options = fmt.Appendf(nil, `{"type":"options","tsid":%d}`, session)
+		o["tsid"] = session
 	}
+	if opts.Ask {
+		o.consent(consentDesktop)
+	}
+	if opts.Bar {
+		o.consent(consentPrivacyBar)
+	}
+	if opts.Lock {
+		o["autolock"] = true
+	}
+	options := o.json()
 	d := &Desktop{conn: conn, ev: ev, out: make(chan []byte, 1024), done: make(chan struct{}), quality: 50, scaling: 1024, frameMs: 100}
 	conn.SetReadLimit(maxTunnelMessage) // dialTunnel's, for conns dialed elsewhere (tests)
 	if err := joinTunnel(conn, 2, desktopJoinTimeout, "desktop", func() {
@@ -217,6 +236,11 @@ func (d *Desktop) Done() <-chan struct{} { return d.done }
 func (d *Desktop) Err() error {
 	<-d.done
 	return d.err
+}
+
+// SetLock has the device lock its screen when the session ends, or not.
+func (d *Desktop) SetLock(on bool) {
+	d.send(fmt.Appendf(nil, `{"ctrlChannel":"102938","type":"autolock","value":%t}`, on), false)
 }
 
 // Close ends the session.

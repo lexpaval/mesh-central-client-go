@@ -77,7 +77,7 @@ func BenchmarkFilesOverRelay(b *testing.B) {
 		if err != nil {
 			b.Fatal(err)
 		}
-		s, err := NewFileSession(ws, SessionEvents{})
+		s, err := NewFileSession(ws, false, SessionEvents{})
 		if err != nil {
 			b.Fatal(err)
 		}

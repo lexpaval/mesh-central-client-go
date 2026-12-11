@@ -14,6 +14,7 @@ type rowData struct {
 	iconOff          bool // the icon greyed out, for offline devices
 	muted            bool // the title muted too
 	inline           bool
+	badge            string // after the title in the accent color, with the sessions icon: who's connected
 }
 
 // Padding around and between the lines, and the icon size.
@@ -71,7 +72,14 @@ func paintRow(p *qt.QPainter, r *qt.QRect, pal *qt.QPalette, selected bool, d ro
 	}
 	width := x + w - x0 - rowPad
 	ft, fs := rowFonts.fmTitle, rowFonts.fmSub
-	title := ft.ElidedText(d.title, qt.ElideRight, width)
+	// A badge keeps its icon, the title gives way to it, then its text
+	// takes what is left.
+	badgeIcon := int(math.Round(fs.Ascent()))
+	badgeW := 0.0
+	if d.badge != "" && !d.inline {
+		badgeW = 2*rowPad + float64(badgeIcon)
+	}
+	title := ft.ElidedText(d.title, qt.ElideRight, width-badgeW)
 	var tb, sb float64 // baselines
 	if d.inline {
 		tb = y + (h+ft.Ascent()-ft.Descent())/2
@@ -84,6 +92,22 @@ func paintRow(p *qt.QPainter, r *qt.QRect, pal *qt.QPalette, selected bool, d ro
 	p.SetFont(rowFonts.title)
 	p.SetPen(fg)
 	drawText(p, x0, tb, title)
+	if badgeW > 0 {
+		// The system's accent, white on the selected row like the rest.
+		c := pal.ColorWithCr(qt.QPalette__Highlight)
+		if selected {
+			c = fg
+		}
+		bx := x0 + ft.HorizontalAdvance(title) + 2*rowPad
+		iy := tb - (ft.Ascent()-ft.Descent())/2 - float64(badgeIcon)/2 // centered on the title
+		p.DrawPixmap11(int(bx), int(math.Round(iy)), badgeIcon, badgeIcon, tintedPixmap("arrow-right-arrow-left", badgeIcon, c))
+		bx += float64(badgeIcon) + rowPad
+		if rest := x + w - rowPad - bx; rest > fs.HorizontalAdvance("…")*3 {
+			p.SetFont(rowFonts.sub)
+			p.SetPen(c)
+			drawText(p, bx, tb, fs.ElidedText(d.badge, qt.ElideRight, rest))
+		}
+	}
 	sx := x0
 	if d.inline {
 		tw := ft.HorizontalAdvance(title)

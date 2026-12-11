@@ -24,10 +24,13 @@ One login covers every device. The desktop app and the CLI share profiles, crede
 | Device list and search, online and offline | ✓ | ✓ |
 | Interactive shell: bash, cmd or PowerShell | ✓ | ✓ |
 | Remote desktop with keyboard, mouse and clipboard | ✓ | |
+| Ask the device's user first, privacy bar, lock when the desktop closes | ✓ | ✓ (ask) |
 | Files: browse, upload, download, move, copy, delete, edit in place | ✓ | ✓ |
 | TCP port forwarding to the device or any host it can reach, IPv4 and IPv6 | ✓ | ✓ |
 | SSH, direct or as an OpenSSH `ProxyCommand` | ✓ | ✓ |
+| SSH to devices without an agent, with the login the server keeps | ✓ | ✓ |
 | Device details: system, hardware, network, security status | ✓ | ✓ |
+| Who else is connected: desktop, shell, files and route sessions from any tool or the web UI | ✓ | ✓ |
 | Power: wake-on-LAN, sleep, restart, power off | ✓ | ✓ |
 | Run a command as SYSTEM/root or as the logged-in user | ✓ | ✓ |
 | Add agent: installers, install commands, mobile QR codes | ✓ | ✓ |
@@ -52,7 +55,7 @@ One login covers every device. The desktop app and the CLI share profiles, crede
   <img alt="MeshCentral Client Files tab listing folders and files with their sizes and dates" src="docs/screenshots/light-files.png" width="1200">
 </picture>
 
-**Desktop.** Remote screen with mouse and keyboard control, display selection, image quality, and fit or actual-size view. The clipboard toggle syncs text in both directions while the tab is active; it starts off in each tab. **Paste as keystrokes** types the clipboard on screens that refuse a paste. Fullscreen (Ctrl+Alt+Enter) hides the client panels and keeps the toolbar. **Capture system keys** sends Alt+Tab, the Super key and other system shortcuts to the device instead of the local desktop.
+**Desktop.** Remote screen with mouse and keyboard control, display selection, image quality, and fit or actual-size view. The clipboard toggle syncs text in both directions while the tab is active; it starts off in each tab. **Paste as keystrokes** types the clipboard on screens that refuse a paste. Fullscreen (Ctrl+Alt+Enter) hides the client panels and keeps the toolbar. **Capture system keys** sends Alt+Tab, the Super key and other system shortcuts to the device instead of the local desktop. **Lock when closed** has the device lock its screen when the desktop closes or the connection drops (Windows and Linux devices).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark-desktop.png">
@@ -61,7 +64,11 @@ One login covers every device. The desktop app and the CLI share profiles, crede
 
 **Routes.** Add as many port forwards per device as needed; each starts and stops on its own and reopens on the same local port at the next connect. **Open** launches the matching client: the browser for web ports, `ssh` in a terminal, and `mstsc` or the system's `rdp://` handler for RDP. **Copy** gives the device's node ID, or a ready `~/.ssh/config` block for `ssh` and VS Code Remote-SSH.
 
-**Details.** What the web UI's General and Details tabs show: group, tags, logged-in users, security status (firewall, antivirus, updates), operating system, agent, network interfaces, BIOS, TPM, memory, disks and battery.
+**Devices without an agent.** Devices in a "Local devices" group show as online, since nothing reports their state, with their address and "no agent". Double-click or **SSH** opens a terminal tab where the server logs in to the device itself, as the web UI's SSH does. It uses the login the server keeps for you, or asks for a user and a password or private key and can save it on the server. The device's menu offers **SSH with another login** and **Forget SSH login**. The server needs `"ssh": true` in its domain settings.
+
+**Details.** What the web UI's General and Details tabs show: group, tags, logged-in users, open sessions, security status (firewall, antivirus, updates), operating system, agent, network interfaces, BIOS, TPM, memory, disks and battery.
+
+**Sessions.** A device that someone has a desktop, shell, files or route session open on says so in the list ("in use by bob, you"), live. The session can come from MCC, the web UI, meshctrl or any other tool. Details names each session's user by kind, and the `session:` search filter finds these devices (`s:terminal`, `s:bob`). `mcc list` adds an "In use by" column. A route counts only while a connection through it is open.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark-details.png">
@@ -77,7 +84,7 @@ One login covers every device. The desktop app and the CLI share profiles, crede
   <img alt="MeshCentral Client quick actions listing a device's shell, files, desktop, details, route presets and power actions" src="docs/screenshots/light-palette-actions.png" width="640">
 </picture>
 
-**Session visibility.** Tabs and routes are marked when the server records the session. When a device asks its local user for consent, the tab shows the agent's message until access is granted. The log keeps a line for each session start, consent, recording, end, and every control connection drop and reconnect.
+**Session visibility.** Tabs and routes are marked when the server records the session. When a device asks its local user for consent, the tab shows the agent's message until access is granted. **User consent**, in the device's menu, toolbar and quick actions, asks the user even where the server doesn't require it: for the desktop, a shell or files, and for the desktop with or without a privacy bar on the device's screen, from which the user can end the session. As in the web UI, this only adds to the server's consent policy. The log keeps a line for each session start, consent, recording, end, and every control connection drop and reconnect.
 
 **Settings** apply immediately and are kept per profile: theme, the double-click action, auto-connect on start, and **route presets**. A preset sets a name, remote port, optional target host and the client to open: browser, SSH terminal, RDP client, any URL scheme (`sftp://`, `vnc://`, `smb://`) handled by the OS, or a program with arguments, where `%L`, `%P` and `%N` are the local address, local port and device name. Presets appear in **Add route** and in quick actions.
 
@@ -93,10 +100,12 @@ mcc ls                                      # List online devices
 
 mcc shell -i <nodeid>                       # bash on Linux/macOS, cmd on Windows
 mcc shell -i <nodeid> --powershell
+mcc shell -i <nodeid> --ask                 # The device's user allows access first
 
-mcc ssh -i <nodeid>                         # SSH to the device
+mcc ssh -i <nodeid>                         # SSH to the device; without an agent, the server's SSH with its saved login
 mcc ssh user@192.0.2.10 -i <nodeid>         # SSH to a host the device can reach
 mcc ssh -i <nodeid> --proxy                 # stdio mode for ProxyCommand
+mcc ssh admin -i <nodeid> --key ~/.ssh/id_ed25519 --save   # No agent: log in with this key, save it on the server
 
 mcc route -L 8080:127.0.0.1:80 -i <nodeid>  # Forward local 8080 to port 80 on the device
 mcc route -L 80                             # Pick the device interactively, random local port
@@ -105,6 +114,7 @@ mcc files ls  -i <nodeid> /var/log          # No path lists drives on Windows
 mcc files get -i <nodeid> /etc/hosts .      # "-" as target writes to stdout
 mcc files put -i <nodeid> a.txt b.txt /tmp  # "-" as source reads stdin
 mcc files mkdir|rm [-r]|mv|cp -i <nodeid> ...
+mcc files ls --ask -i <nodeid> /            # The device's user allows access first
 
 mcc details -i <nodeid> [--json]
 mcc power wake|sleep|restart|off -i <nodeid>

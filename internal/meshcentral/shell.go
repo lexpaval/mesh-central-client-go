@@ -63,6 +63,34 @@ func dialTunnel(nodeID string, p int) (*websocket.Conn, error) {
 	return conn, nil
 }
 
+// The agent's consent flags, as a server's consent policy sets them. A
+// session's options add flags to the policy's, the agent never drops one.
+const (
+	consentDesktop    = 0x08 // the local user allows access first
+	consentTerminal   = 0x10
+	consentFiles      = 0x20
+	consentPrivacyBar = 0x40 // a bar on the device's screen during a desktop session
+)
+
+// tunnelOptions are the options message a tunnel's opener sends before the
+// protocol, as the web UI does, for the agent to apply to the session.
+type tunnelOptions map[string]any
+
+func (o tunnelOptions) consent(flag int) {
+	c, _ := o["consent"].(int)
+	o["consent"] = c | flag
+}
+
+// json is the message, nil without options.
+func (o tunnelOptions) json() []byte {
+	if len(o) == 0 {
+		return nil
+	}
+	o["type"] = "options"
+	b, _ := json.Marshal(o)
+	return b
+}
+
 // SessionEvents report a shell or files session's state, from its
 // goroutines. Either may be nil.
 type SessionEvents struct {
@@ -133,10 +161,11 @@ func joinTunnel(conn *websocket.Conn, p int, timeout time.Duration, what string,
 	return conn.WriteMessage(websocket.TextMessage, []byte(strconv.Itoa(p)))
 }
 
-// runShellSession pipes one tunnel session between input and out. Returns
-// (inputClosed, err): inputClosed means the user ended it, err is set when
-// the tunnel dropped unexpectedly.
-func runShellSession(wsConn *websocket.Conn, protocol int, input <-chan []byte, out io.Writer, size func() (int, int), resize <-chan struct{}, ev SessionEvents) (bool, error) {
+// runShellSession pipes one tunnel session between input and out, ask has
+// the device's local user allow it first. Returns (inputClosed, err):
+// inputClosed means the user ended it, err is set when the tunnel dropped
+// unexpectedly.
+func runShellSession(wsConn *websocket.Conn, protocol int, ask bool, input <-chan []byte, out io.Writer, size func() (int, int), resize <-chan struct{}, ev SessionEvents) (bool, error) {
 	if settings.debug {
 		fmt.Fprintln(os.Stderr, "Websocket connected")
 	}
@@ -153,7 +182,11 @@ func runShellSession(wsConn *websocket.Conn, protocol int, input <-chan []byte, 
 		if cols <= 0 || rows <= 0 {
 			cols, rows = 80, 24 // terminal not laid out yet, a resize follows
 		}
-		return write(websocket.TextMessage, []byte(fmt.Sprintf(`{"protocol":%d,"cols":%d,"rows":%d,"xterm":true,"type":"options"}`, protocol, cols, rows)))
+		o := tunnelOptions{"protocol": protocol, "cols": cols, "rows": rows, "xterm": true}
+		if ask {
+			o.consent(consentTerminal)
+		}
+		return write(websocket.TextMessage, o.json())
 	}
 	// The options only size the session as it starts, the agent resizes its
 	// terminal on termsize. Until it has started the options send the latest size.
@@ -247,10 +280,11 @@ const maxShellReconnectAttempts = 8
 // RunShell runs an interactive shell on nodeID (protocol 1 is the device's
 // default shell, 6 PowerShell on Windows agents) between in and out,
 // redialing if the tunnel drops. It returns once in hits EOF, the remote shell
-// exits, or the session can't be restored. size reports the terminal size,
-// resize (may be nil) signals that it changed. ev's Recorded is called again
-// on reconnects.
-func RunShell(nodeID string, protocol int, in io.Reader, out io.Writer, size func() (cols, rows int), resize <-chan struct{}, ev SessionEvents) error {
+// exits, or the session can't be restored. ask has the device's local user
+// allow it first, on top of what the server's consent policy requires, and
+// again on reconnects. size reports the terminal size, resize (may be nil)
+// signals that it changed. ev's Recorded is called again on reconnects.
+func RunShell(nodeID string, protocol int, ask bool, in io.Reader, out io.Writer, size func() (cols, rows int), resize <-chan struct{}, ev SessionEvents) error {
 	done := make(chan struct{})
 	defer close(done)
 
@@ -282,7 +316,7 @@ func RunShell(nodeID string, protocol int, in io.Reader, out io.Writer, size fun
 			return fmt.Errorf("unable to connect to server: %w", err)
 		}
 
-		inputClosed, err := runShellSession(wsConn, protocol, input, out, size, resize, ev)
+		inputClosed, err := runShellSession(wsConn, protocol, ask, input, out, size, resize, ev)
 		if inputClosed || err == nil {
 			return nil
 		}
@@ -299,8 +333,8 @@ func RunShell(nodeID string, protocol int, in io.Reader, out io.Writer, size fun
 }
 
 // StartShell runs a shell on the controlling terminal in raw mode, Ctrl-]
-// ends the session.
-func StartShell(nodeID string, protocol int) {
+// ends the session. ask has the device's local user allow it first.
+func StartShell(nodeID string, protocol int, ask bool) {
 	fd := int(os.Stdin.Fd())
 	oldState, err := term.MakeRaw(fd)
 	if err != nil {
@@ -309,18 +343,6 @@ func StartShell(nodeID string, protocol int) {
 	}
 	defer term.Restore(fd, oldState)
 
-	in := readerFunc(func(p []byte) (int, error) {
-		n, err := os.Stdin.Read(p)
-		if i := bytes.IndexByte(p[:n], exitKey); i >= 0 {
-			fmt.Fprint(os.Stderr, "\r\n[exit] Detected Ctrl-]\r\n")
-			return i, io.EOF
-		}
-		return n, err
-	})
-	size := func() (int, int) {
-		cols, rows, _ := term.GetSize(int(os.Stdout.Fd()))
-		return cols, rows
-	}
 	var once sync.Once
 	waiting := false
 	ev := SessionEvents{
@@ -338,9 +360,26 @@ func StartShell(nodeID string, protocol int) {
 			}
 		},
 	}
-	if err := RunShell(nodeID, protocol, in, os.Stdout, size, nil, ev); err != nil {
+	if err := RunShell(nodeID, protocol, ask, stdinUntilExit(), os.Stdout, stdoutSize, nil, ev); err != nil {
 		fmt.Fprintf(os.Stderr, "\r\n%v\r\n", err)
 	}
+}
+
+// stdinUntilExit reads the terminal until Ctrl-].
+func stdinUntilExit() io.Reader {
+	return readerFunc(func(p []byte) (int, error) {
+		n, err := os.Stdin.Read(p)
+		if i := bytes.IndexByte(p[:n], exitKey); i >= 0 {
+			fmt.Fprint(os.Stderr, "\r\n[exit] Detected Ctrl-]\r\n")
+			return i, io.EOF
+		}
+		return n, err
+	})
+}
+
+func stdoutSize() (cols, rows int) {
+	cols, rows, _ = term.GetSize(int(os.Stdout.Fd()))
+	return cols, rows
 }
 
 type readerFunc func([]byte) (int, error)

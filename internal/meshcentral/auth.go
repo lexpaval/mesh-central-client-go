@@ -393,6 +393,8 @@ func onServerWebSocket(conn *websocket.Conn, dial func() (*websocket.Conn, error
 				settings.Username, settings.Password, settings.AuthCookie = user, pass, ""
 			}
 			replied()
+		case "userinfo":
+			handleUserInfoCommand(command)
 		case "meshes":
 			handleMeshesCommand(command)
 		case "nodes", "getNotes", "getsysinfo", "getnetworkinfo", "lastconnect", "wakedevices":

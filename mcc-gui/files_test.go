@@ -30,13 +30,13 @@ func fakeFiles(t *testing.T) string {
 	t.Cleanup(srv.Close)
 	fakeConns = nil
 	open := openFileSession
-	openFileSession = func(_ string, ev meshcentral.SessionEvents) (*meshcentral.FileSession, error) {
+	openFileSession = func(_ string, ask bool, ev meshcentral.SessionEvents) (*meshcentral.FileSession, error) {
 		ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http"), nil)
 		if err != nil {
 			return nil, err
 		}
 		fakeConns = append(fakeConns, ws)
-		return meshcentral.NewFileSession(ws, ev)
+		return meshcentral.NewFileSession(ws, ask, ev)
 	}
 	t.Cleanup(func() { openFileSession = open })
 	return root
@@ -76,7 +76,7 @@ func TestFilesTab(t *testing.T) {
 	ui(t, func() {
 		setConnected(true)
 		setDevices([]meshcentral.Device{{Id: "n", MeshID: "m", Group: "G", Name: "dev", Pwr: 1}})
-		openFilesTab(devices[0])
+		openFilesTab(devices[0], consent{})
 		ft = filesTabs[0]
 	})
 	t.Cleanup(func() { mainthread.Wait(func() { ft.close() }) })
@@ -141,13 +141,36 @@ func retype(ed *editor, text string) {
 	ed.text.InsertPlainText(text)
 }
 
+// Opened asking the user, the agent asks before the listing, the log says
+// so, and Recent keeps it.
+func TestFilesUserConsent(t *testing.T) {
+	root := fakeFiles(t)
+	os.WriteFile(filepath.Join(root, "a.txt"), []byte("a"), 0o644)
+	var ft *filesTab
+	ui(t, func() {
+		session.profile = "p"
+		openFilesTab(meshcentral.Device{Id: "n", Name: "dev"}, consent{Ask: true})
+		ft = filesTabs[0]
+	})
+	t.Cleanup(func() { mainthread.Wait(func() { ft.close() }) })
+	waitFor(t, "the listing", func() bool { return len(ft.entries) == 1 })
+	mainthread.Wait(func() {
+		if !slices.ContainsFunc(logLines, func(l string) bool { return strings.Contains(l, "dev: files: Waiting for user to grant access...") }) {
+			t.Error("the agent did not ask")
+		}
+		if a := recent[0]; a.Kind != "files" || !a.Ask || recentRowData(a).title != "dev · Files: ask" {
+			t.Errorf("recent %+v", a)
+		}
+	})
+}
+
 func TestFilesEditor(t *testing.T) {
 	root := fakeFiles(t)
 	os.WriteFile(filepath.Join(root, "win.txt"), []byte("one\r\ntwo\r\n"), 0o644)
 	os.WriteFile(filepath.Join(root, "bin"), []byte{1, 0, 2}, 0o644)
 	var ft *filesTab
 	ui(t, func() {
-		openFilesTab(meshcentral.Device{Id: "n", Name: "dev"})
+		openFilesTab(meshcentral.Device{Id: "n", Name: "dev"}, consent{})
 		ft = filesTabs[0]
 	})
 	t.Cleanup(func() { mainthread.Wait(func() { ft.close(); closeEditors() }) })
@@ -258,7 +281,7 @@ func TestFilesCancel(t *testing.T) {
 	ui(t, func() {
 		setConnected(true)
 		setDevices([]meshcentral.Device{{Id: "n", MeshID: "m", Group: "G", Name: "dev", Pwr: 1}})
-		openFilesTab(devices[0])
+		openFilesTab(devices[0], consent{})
 		ft = filesTabs[0]
 	})
 	t.Cleanup(func() { mainthread.Wait(func() { ft.close() }) })
@@ -292,7 +315,7 @@ func TestFileChannelReconnects(t *testing.T) {
 		retry bool
 	}
 	failures := make(chan failure, 8)
-	c := newFileChannel("n", meshcentral.SessionEvents{}, func(err error, retry bool) { failures <- failure{err, retry} })
+	c := newFileChannel("n", false, meshcentral.SessionEvents{}, func(err error, retry bool) { failures <- failure{err, retry} })
 	t.Cleanup(func() { mainthread.Wait(c.release) })
 	call := func(f func(*meshcentral.FileSession) error) error {
 		done := make(chan error, 1)
@@ -354,7 +377,7 @@ func TestFilesFilter(t *testing.T) {
 	}
 	var ft *filesTab
 	ui(t, func() {
-		openFilesTab(meshcentral.Device{Id: "n", Name: "dev"})
+		openFilesTab(meshcentral.Device{Id: "n", Name: "dev"}, consent{})
 		ft = filesTabs[0]
 	})
 	t.Cleanup(func() { mainthread.Wait(func() { ft.close() }) })

@@ -22,6 +22,8 @@ type DeviceInfo struct {
 	Group string                 `json:"group"`   // the device group's name
 	Sys   map[string]interface{} `json:"sysinfo"` // getsysinfo: hardware and the time it was taken, nil without
 	Net   map[string]interface{} `json:"netinfo"` // getnetworkinfo: netif2, or netif from older agents, nil without
+
+	Sessions []Session `json:"-"` // from Node, kept apart so events can update them
 }
 
 // ErrNoDevice means the server has no device by that ID the user can see.
@@ -69,6 +71,7 @@ func GetDeviceInfo(ctx context.Context, nodeID string) (*DeviceInfo, error) {
 		for _, n := range list {
 			if node, _ := n.(map[string]interface{}); node != nil && node["_id"] == nodeID {
 				info.Node, info.Group = node, settings.groups[meshID]
+				info.Sessions = parseSessions(node["sessions"])
 			}
 		}
 	}
@@ -138,7 +141,7 @@ var agentNames = []string{"Unknown", "Windows 32bit console", "Windows 64bit con
 	"MIPS24KC (OpenWRT)", "Apple Silicon", "FreeBSD x86-64", "Unknown", "Linux ARM 64 bit", "Alpine Linux x86 64 Bit (MUSL)",
 	"Assistant (Windows)", "Armada370 - ARM32/HF (libc/2.26)", "OpenWRT x86-64", "OpenBSD x86-64", "Unknown", "Unknown",
 	"MIPSEL24KC (OpenWRT)", "ARMADA/CORTEX-A53/MUSL (OpenWRT)", "Windows ARM 64bit console", "Windows ARM 64bit service",
-	"ARMVIRT32 (OpenWRT)", "RISC-V x86-64"}
+	"ARMVIRT32 (OpenWRT)", "RISC-V x86-64", "Apple iOS"}
 
 // Sections lays the details out like the web UI: the General tab's
 // attributes, then the Details tab's sections, without Intel AMT and mobile
@@ -183,6 +186,7 @@ func (info *DeviceInfo) Sections() []DetailSection {
 	}
 	g.add("Agent Tag", str(get(node, "agent", "tag")))
 	add("General", DetailGroup{Rows: g})
+	add("Sessions", DetailGroup{Rows: SessionRows(info.Sessions)})
 
 	// The security attributes of the General tab, as "AV - OK, Firewall - BAD".
 	g = nil

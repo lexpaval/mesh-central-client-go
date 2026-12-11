@@ -136,18 +136,22 @@ func fusionPalette(dark bool) *qt.QPalette {
 
 // openDefault runs the double-click (and Enter) action on d.
 func openDefault(d meshcentral.Device) {
+	if d.Local && pref("deviceAction") != "details" { // SSH is all it has
+		openWebSSH(d, false)
+		return
+	}
 	switch pref("deviceAction") {
 	case "files":
-		openFilesTab(d)
+		openFilesTab(d, consent{})
 	case "desktop":
-		openDesktop(d)
+		openDesktop(d, consent{})
 	case "details":
 		openDetails(d)
 	case "ssh":
 		useRoute(deviceName(d), &meshcentral.Route{NodeID: d.Id, RemotePort: 22}, lastSSHUser(d.Id), true)
 		tabs.SetCurrentWidget(routesTab)
 	default:
-		openShell(d, defaultShell(d))
+		openShell(d, defaultShell(d), consent{})
 	}
 }
 

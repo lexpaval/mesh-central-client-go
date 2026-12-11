@@ -21,10 +21,11 @@ import (
 // recentAction is a shell, files or desktop tab, route or command used on a
 // device.
 type recentAction struct {
-	Kind        string // "shell", "files", "desktop", "route" or "command"
+	Kind        string // "shell", "ssh" (no agent), "files", "desktop", "route" or "command"
 	NodeID      string
 	Device      string // its name when last used, for devices not loaded
 	Protocol    int    `json:",omitempty"` // shell: 1 default, 6 PowerShell
+	consent            // shell, files, desktop
 	BindAddress string `json:",omitempty"` // route, as entered
 	Target      string `json:",omitempty"`
 	LocalPort   int    `json:",omitempty"` // route, 0 for automatic
@@ -214,6 +215,8 @@ func recentRowData(a *recentAction) rowData {
 		if a.Protocol == 6 {
 			what = "PowerShell"
 		}
+	case "ssh":
+		what, ic = "SSH", "terminal"
 	case "files":
 		what, ic = "Files", "folder"
 	case "desktop":
@@ -230,7 +233,7 @@ func recentRowData(a *recentAction) rowData {
 	case "command":
 		what, ic, detail = "Run command", "play", a.Command
 	}
-	d := rowData{title: name + " · " + what, icon: ic, iconOff: off, muted: off}
+	d := rowData{title: name + " · " + what + a.consent.suffix(), icon: ic, iconOff: off, muted: off}
 	d.sub = fmt.Sprintf("%d× · %s", a.Uses, ago(timeNow().Sub(time.Unix(a.Last, 0))))
 	if detail != "" {
 		d.sub = detail + " · " + d.sub
@@ -270,11 +273,13 @@ func replayRecent(a *recentAction) {
 	d := devices[i]
 	switch a.Kind {
 	case "shell":
-		openShell(d, a.Protocol)
+		openShell(d, a.Protocol, a.consent)
+	case "ssh":
+		openWebSSH(d, false)
 	case "files":
-		openFilesTab(d)
+		openFilesTab(d, a.consent)
 	case "desktop":
-		openDesktop(d)
+		openDesktop(d, a.consent)
 	case "route":
 		useRoute(deviceName(d), &meshcentral.Route{NodeID: d.Id, BindAddress: a.BindAddress, LocalPort: a.LocalPort, Target: a.Target, RemotePort: a.RemotePort}, a.User, true)
 	case "command":

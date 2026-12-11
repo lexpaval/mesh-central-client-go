@@ -36,12 +36,12 @@ func fakeDesktop(t *testing.T, agent *fakeagent.DesktopAgent) func(want []byte) 
 	srv := httptest.NewServer(agent)
 	t.Cleanup(srv.Close)
 	open := openDesktopSession
-	openDesktopSession = func(_ string, session int, ev meshcentral.DesktopEvents) (*meshcentral.Desktop, error) {
+	openDesktopSession = func(_ string, session int, opts meshcentral.DesktopOptions, ev meshcentral.DesktopEvents) (*meshcentral.Desktop, error) {
 		ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http"), nil)
 		if err != nil {
 			return nil, err
 		}
-		return meshcentral.NewDesktop(ws, session, ev)
+		return meshcentral.NewDesktop(ws, session, opts, ev)
 	}
 	t.Cleanup(func() { openDesktopSession = open })
 	return func(want []byte) bool {
@@ -74,7 +74,7 @@ func TestDesktopTab(t *testing.T) {
 		setDevices([]meshcentral.Device{{Id: "n", MeshID: "m", Group: "G", Name: "dev", Pwr: 1}})
 		tabs.Window().Resize(1100, 700)
 		tabs.Window().Show()
-		openDesktop(devices[0])
+		openDesktop(devices[0], consent{})
 		dt = desktopTabs[0]
 		dt.setViewMode(viewActual) // pixel for pixel, the view is the screen's size
 	})
@@ -339,7 +339,7 @@ func TestDesktopClipboardSync(t *testing.T) {
 	var dt *desktopTab
 	ui(t, func() {
 		tabs.Window().Show()
-		openDesktop(meshcentral.Device{Id: "n", Name: "clipboard"})
+		openDesktop(meshcentral.Device{Id: "n", Name: "clipboard"}, consent{})
 		// After the tab, which can widen the window past the offscreen screen.
 		tabs.Window().ActivateWindow()
 		dt = desktopTabs[0]
@@ -586,7 +586,7 @@ func TestDesktopConsentClears(t *testing.T) {
 	ui(t, func() {
 		setConnected(true)
 		setDevices([]meshcentral.Device{{Id: "n", MeshID: "m", Group: "G", Name: "dev", Pwr: 1}})
-		openDesktop(devices[0])
+		openDesktop(devices[0], consent{})
 		dt = desktopTabs[0]
 	})
 	t.Cleanup(func() { mainthread.Wait(func() { dt.close() }) })
@@ -605,13 +605,65 @@ func TestDesktopConsentClears(t *testing.T) {
 	})
 }
 
+// Opened asking the user with a privacy bar, the agent gets both in the
+// options and asks; Recent keeps it so. Lock when closed goes to the agent as
+// it changes, and with the options of the next session.
+func TestDesktopUserConsent(t *testing.T) {
+	var mu sync.Mutex
+	var control []string
+	agent := &fakeagent.DesktopAgent{Screens: map[int]*image.RGBA{1: fakeagent.DemoScreen(64, 48)}, Control: func(b []byte) {
+		mu.Lock()
+		defer mu.Unlock()
+		control = append(control, string(b))
+	}}
+	got := fakeDesktop(t, agent)
+	var dt *desktopTab
+	ui(t, func() {
+		setConnected(true)
+		session.profile = "p"
+		setPref("desktopLock", "")
+		setDevices([]meshcentral.Device{{Id: "n", MeshID: "m", Group: "G", Name: "dev", Pwr: 1}})
+		openDesktop(devices[0], consent{Ask: true, Bar: true})
+		dt = desktopTabs[0]
+	})
+	t.Cleanup(func() { mainthread.Wait(func() { dt.close(); setPref("desktopLock", "") }) })
+	waitFor(t, "the screen", func() bool { return dt.status.Text() == "64 × 48" })
+	if !got([]byte(`{"consent":72,"type":"options"}`)) {
+		t.Error("the agent got no consent options")
+	}
+	mainthread.Wait(func() {
+		if !slices.ContainsFunc(logLines, func(l string) bool { return strings.Contains(l, "dev: desktop: Waiting for user to grant access...") }) {
+			t.Error("the agent did not ask")
+		}
+		if a := recent[0]; a.Kind != "desktop" || a.consent != (consent{Ask: true, Bar: true}) {
+			t.Errorf("recent %+v", a)
+		} else if title := recentRowData(a).title; title != "dev · Desktop: ask, then show a privacy bar" {
+			t.Errorf("recent title %q", title)
+		}
+		dt.lockBtn.Click()
+	})
+	waitFor(t, "the lock", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Contains(control, `{"ctrlChannel":"102938","type":"autolock","value":true}`)
+	})
+	if pref("desktopLock") != "on" {
+		t.Error("the lock was not kept")
+	}
+	// Reconnecting asks again, the lock in the options now.
+	mainthread.Wait(func() { dt.sess.Close() })
+	waitFor(t, "the end", func() bool { return !dt.live })
+	mainthread.Wait(func() { dt.reconnect.Click() })
+	waitFor(t, "the options again", func() bool { return got([]byte(`{"autolock":true,"consent":72,"type":"options"}`)) })
+}
+
 func TestDesktopWindow(t *testing.T) {
 	fakeDesktop(t, &fakeagent.DesktopAgent{Screens: map[int]*image.RGBA{1: fakeagent.DemoScreen(64, 48)}})
 	var dt *desktopTab
 	ui(t, func() {
 		setConnected(true)
 		setDevices([]meshcentral.Device{{Id: "n", MeshID: "m", Group: "G", Name: "dev", Pwr: 1}})
-		openDesktop(devices[0])
+		openDesktop(devices[0], consent{})
 		dt = desktopTabs[0]
 	})
 	t.Cleanup(func() { mainthread.Wait(func() { dt.close() }) })
@@ -654,7 +706,7 @@ func TestDesktopDisplayWindows(t *testing.T) {
 	ui(t, func() {
 		setConnected(true)
 		setDevices([]meshcentral.Device{{Id: "n", MeshID: "m", Group: "G", Name: "dev", Pwr: 1}})
-		openDesktop(devices[0])
+		openDesktop(devices[0], consent{})
 		dt = desktopTabs[0]
 	})
 	t.Cleanup(func() { mainthread.Wait(func() { dt.close() }) })
@@ -744,7 +796,7 @@ func TestDesktopSessions(t *testing.T) {
 		ui(t, func() {
 			setConnected(true)
 			setDevices([]meshcentral.Device{{Id: "n", MeshID: "m", Group: "G", Name: "dev", OS: "Microsoft Windows 11 Pro", Pwr: 1}})
-			openDesktop(devices[0])
+			openDesktop(devices[0], consent{})
 			dt = desktopTabs[0]
 		})
 		t.Cleanup(func() { mainthread.Wait(func() { dt.close() }) })
@@ -776,7 +828,7 @@ func TestDesktopSessions(t *testing.T) {
 		buttons[1].Click()
 	})
 	waitFor(t, "session 3", func() bool { return dt.status.Text() == "64 × 48" && dt.sessions == nil })
-	if !got([]byte(`{"type":"options","tsid":3}`)) {
+	if !got([]byte(`{"tsid":3,"type":"options"}`)) {
 		t.Error("the agent wasn't asked for session 3")
 	}
 	mainthread.Wait(func() { dt.close() })

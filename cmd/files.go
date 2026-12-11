@@ -333,6 +333,7 @@ func openFiles(cmd *cobra.Command, toStdout bool) *meshcentral.FileSession {
 	nodeID, _ := cmd.Flags().GetString("nodeid")
 	debug, _ := cmd.Flags().GetBool("debug")
 	insecure, _ := cmd.Flags().GetBool("insecure")
+	ask, _ := cmd.Flags().GetBool("ask")
 	if toStdout && nodeID == "" {
 		fmt.Fprintln(os.Stderr, "-i is required when writing to stdout")
 		os.Exit(1)
@@ -340,7 +341,7 @@ func openFiles(cmd *cobra.Command, toStdout bool) *meshcentral.FileSession {
 
 	nodeID = resolveNodeID(nodeID, insecure, debug)
 	waiting := false
-	s, err := meshcentral.OpenFiles(nodeID, meshcentral.SessionEvents{
+	s, err := meshcentral.OpenFiles(nodeID, ask, meshcentral.SessionEvents{
 		Recorded: func() { fmt.Fprintln(os.Stderr, "The server records this session") },
 		Notice: func(msg string) {
 			switch {
@@ -444,6 +445,7 @@ func init() {
 	filesCmd.PersistentFlags().StringP("nodeid", "i", "", "Mesh Central Node ID")
 	filesCmd.PersistentFlags().BoolP("insecure", "k", false, "Skip TLS certificate verification (insecure, for testing only)")
 	filesCmd.PersistentFlags().BoolP("debug", "", false, "Enable debug logging")
+	filesCmd.PersistentFlags().Bool("ask", false, "Ask the device's user to allow access first")
 	filesLsCmd.Flags().Bool("json", false, "Print the entries as JSON")
 	filesRmCmd.Flags().BoolP("recursive", "r", false, "Delete folders and everything in them")
 }

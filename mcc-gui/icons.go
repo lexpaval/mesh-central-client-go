@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"embed"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -88,6 +89,25 @@ func rowPixmap(name string, mode qt.QIcon__Mode) *qt.QPixmap {
 	return pm
 }
 
+// tinted caches tintedPixmap's, by name, size and color.
+var tinted = map[string]*qt.QPixmap{}
+
+// tintedPixmap is the named icon at size px in color c, for icons painted
+// in a color of their own rather than the text's.
+func tintedPixmap(name string, size int, c *qt.QColor) *qt.QPixmap {
+	k := fmt.Sprint(name, size, c.Rgba())
+	pm, ok := tinted[k]
+	if !ok {
+		src, err := iconFiles.ReadFile("icons/" + name + ".svg")
+		if err != nil {
+			panic("no icon " + name)
+		}
+		pm = pixmapPNG(rasterize(src, size, color.NRGBA{uint8(c.Red()), uint8(c.Green()), uint8(c.Blue()), 0xff}))
+		tinted[k] = pm
+	}
+	return pm
+}
+
 // resetIcons drops the tinted icons after a palette change.
 func resetIcons() {
 	for _, ic := range iconCache {
@@ -95,6 +115,7 @@ func resetIcons() {
 	}
 	clear(iconCache)
 	clear(rowPixmaps) // freed by their finalizers
+	clear(tinted)
 }
 
 // rasterize draws an SVG centered in a size×size square, filled with tint.
