@@ -15,7 +15,7 @@ RUN wget -q "https://github.com/mstorsjo/llvm-mingw/releases/download/${LLVM_MIN
 RUN printf '[options]\nArchitecture = any\nSigLevel = Never\n[clang64]\nServer = https://repo.msys2.org/mingw/clang64/\n[clangarm64]\nServer = https://repo.msys2.org/mingw/clangarm64/\n' > /msys.conf && \
     mkdir -p /msys/var/lib/pacman /tmp/msyscache && \
     pacman --config /msys.conf --root /msys --dbpath /msys/var/lib/pacman --cachedir /tmp/msyscache -Sy --noconfirm --noscriptlet \
-        $(for a in x86_64 aarch64; do for p in qt6-static zlib libb2 pcre2 libpng harfbuzz freetype bzip2 brotli glib2 gettext-runtime libiconv graphite2; do \
+        $(for a in x86_64 aarch64; do for p in qt6-static openssl zlib libb2 pcre2 libpng harfbuzz freetype bzip2 brotli glib2 gettext-runtime libiconv graphite2; do \
             echo mingw-w64-clang-$a-$p; done; done) && \
     rm -rf /tmp/msyscache
 
@@ -25,7 +25,7 @@ ARG QT_VERSION
 COPY msys-pc.sh /
 RUN sh /msys-pc.sh /msys/clang64 && sh /msys-pc.sh /msys/clangarm64 && \
     for e in clang64 clangarm64; do \
-        v=$(PKG_CONFIG_PATH=/msys/$e/qt6-static/lib/pkgconfig pkg-config --modversion Qt6Widgets) && echo "$e: Qt $v" && \
+        v=$(PKG_CONFIG_PATH="/msys/$e/qt6-static/lib/pkgconfig:/msys/$e/lib/pkgconfig" pkg-config --modversion Qt6Widgets) && echo "$e: Qt $v" && \
         [ "$v" = "$QT_VERSION" ] || { echo "MSYS2 has Qt $v, not QT_VERSION $QT_VERSION" >&2; exit 1; }; \
     done
 
