@@ -17,19 +17,23 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-// Route forwards a local TCP port to a port on a node, or on a host reachable
-// from it. Each accepted connection gets its own relay tunnel.
+// Route forwards a local TCP or UDP port to a port on a node, or on a host
+// reachable from it. Each accepted connection, or each UDP client address,
+// gets its own relay tunnel.
 type Route struct {
 	NodeID      string
 	BindAddress string // empty means 127.0.0.1
 	LocalPort   int    // 0 picks a free port, Start writes back the bound one
 	Target      string // empty means the node itself
 	RemotePort  int
+	UDP         bool      // forward UDP datagrams instead of TCP connections
 	Out         io.Writer // tunnel errors and debug output, os.Stdout if nil
 
 	listener net.Listener
+	packets  net.PacketConn // the UDP socket, in place of listener
 	mu       sync.Mutex
 	conns    map[net.Conn]struct{}
+	peers    map[string]*udpPeer // UDP tunnels by client address
 	closed   bool
 	recorded atomic.Bool
 }
@@ -43,6 +47,9 @@ func (r *Route) Start() error {
 	bindAddress := r.BindAddress
 	if bindAddress == "" {
 		bindAddress = "127.0.0.1"
+	}
+	if r.UDP {
+		return r.startUDP(bindAddress)
 	}
 	listener, err := net.Listen("tcp", net.JoinHostPort(bindAddress, strconv.Itoa(r.LocalPort)))
 	if err != nil {
@@ -73,10 +80,16 @@ func (r *Route) Close() {
 	if r.listener != nil {
 		r.listener.Close()
 	}
+	if r.packets != nil {
+		r.packets.Close()
+	}
 	r.mu.Lock()
 	r.closed = true
 	for c := range r.conns {
 		c.Close()
+	}
+	for _, p := range r.peers {
+		p.stop()
 	}
 	r.mu.Unlock()
 }
@@ -84,11 +97,19 @@ func (r *Route) Close() {
 // Recorded reports whether the server has recorded a connection on this route.
 func (r *Route) Recorded() bool { return r.recorded.Load() }
 
-// Active returns the number of connections currently tunnelled.
+// markRecorded notes, once, that the relay records this route's tunnels.
+func (r *Route) markRecorded() {
+	if r.recorded.CompareAndSwap(false, true) {
+		fmt.Fprintln(r.Out, "The server records the connections on this route")
+	}
+}
+
+// Active returns the number of connections, or UDP clients, currently
+// tunnelled.
 func (r *Route) Active() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return len(r.conns)
+	return len(r.conns) + len(r.peers)
 }
 
 func (r *Route) handleConn(conn net.Conn) {
@@ -121,11 +142,7 @@ func (r *Route) handleConn(conn net.Conn) {
 	if settings.debug {
 		fmt.Fprintln(r.Out, "Websocket connected")
 	}
-	cause := pumpBidirectional(wsConn, conn, conn, r.Out, func() {
-		if r.recorded.CompareAndSwap(false, true) {
-			fmt.Fprintln(r.Out, "The server records the connections on this route")
-		}
-	})
+	cause := pumpBidirectional(wsConn, conn, conn, r.Out, r.markRecorded)
 	if errors.Is(cause, errTunnelNotEstablished) || errors.Is(cause, errTunnelNoData) {
 		fmt.Fprintf(r.Out, "Tunnel to remote port %d failed: %v\n", r.RemotePort, cause)
 	}
@@ -135,9 +152,13 @@ func (r *Route) tunnelURL() string {
 	query := url.Values{}
 	query.Add("auth", settings.ACookie)
 	query.Add("nodeid", r.NodeID)
-	query.Add("tcpport", strconv.Itoa(r.RemotePort))
+	proto := "tcp"
+	if r.UDP {
+		proto = "udp"
+	}
+	query.Add(proto+"port", strconv.Itoa(r.RemotePort))
 	if r.Target != "" {
-		query.Add("tcpaddr", r.Target)
+		query.Add(proto+"addr", r.Target)
 	}
 	return settings.ServerURL + "?" + query.Encode()
 }

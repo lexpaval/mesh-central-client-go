@@ -1134,6 +1134,7 @@ type routeRow struct {
 	ar   *activeRoute
 	w    *qt.QWidget
 	text *rowText
+	open *qt.QPushButton // hidden for a route that opens nothing
 }
 
 // rebuildRoutes recreates the route rows after routes changed.
@@ -1151,6 +1152,7 @@ func rebuildRoutes() {
 		row := hbox(false, rr.text.w, open.QWidget, cp.QWidget, stop.QWidget)
 		row.SetStretch(0, 1)
 		rr.w.SetLayout(row.QLayout)
+		rr.open = open
 		r := ar.route
 		open.OnClicked(func() {
 			if err := openCmd(r, ar.user)(); err != nil {
@@ -1192,10 +1194,11 @@ func bindRouteRow(rr *routeRow) {
 	if target == "" {
 		target = "device"
 	}
-	svc, ic := service(r.RemotePort)
+	rr.open.SetVisible(opens(r)) // a preset's Open with may have changed
+	svc, ic := service(r.RemotePort, r.UDP)
 	d := rowData{
 		title: ar.device + " · " + svc,
-		sub:   fmt.Sprintf("%s » %s:%d · %d active", localAddr(r), target, r.RemotePort, r.Active()),
+		sub:   fmt.Sprintf("%s » %s:%s · %d active", localAddr(r), target, portLabel(r.RemotePort, r.UDP), r.Active()),
 		icon:  ic,
 	}
 	if i, ok := deviceIdx[r.NodeID]; ok && devices[i].Pwr == 0 {
@@ -1209,12 +1212,25 @@ func bindRouteRow(rr *routeRow) {
 }
 
 // service names a remote port and picks its icon, a preset's by its client.
-func service(port int) (name, icon string) {
-	if p, ok := presetFor(port); ok {
+func service(port int, udp bool) (name, icon string) {
+	if p, ok := presetFor(port, udp); ok {
 		if i := slices.IndexFunc(openKinds, func(c choice) bool { return c.value == p.Open }); i >= 0 {
 			icon = openKinds[i].icon
 		}
 		return p.Name, icon
+	}
+	if udp {
+		switch port {
+		case 53:
+			return "DNS", "network-wired"
+		case 123:
+			return "NTP", "network-wired"
+		case 161:
+			return "SNMP", "network-wired"
+		case 514:
+			return "Syslog", "network-wired"
+		}
+		return fmt.Sprintf("UDP %d", port), "network-wired"
 	}
 	switch port {
 	case 22:
@@ -1811,14 +1827,17 @@ func showAddRouteFor(d meshcentral.Device) {
 	choices := routeChoices()
 	preset := qt.NewQComboBox2()
 	for _, p := range choices {
-		preset.AddItem(fmt.Sprintf("%s (%d)", p.Name, p.Port))
+		preset.AddItem(fmt.Sprintf("%s (%s)", p.Name, portLabel(p.Port, p.UDP)))
 	}
 	f.add("Preset", preset.QWidget)
 	remotePort := f.entry("Remote port", "", "", portValidator(false))
+	proto := protocolCombo(false)
+	f.add("Protocol", proto.QWidget)
+	isUDP := func() bool { return proto.CurrentIndex() == 1 }
 	// User is only for routes that open with SSH, shown while the port does.
 	isSSH := func() bool {
 		p, err := strconv.Atoi(remotePort.Text())
-		return err == nil && openKind(p) == "ssh"
+		return err == nil && openKind(p, isUDP()) == "ssh"
 	}
 	// user@host, as mcc ssh takes it, would fail only once connecting.
 	target := f.entry("Target host", "", "the device itself", func(s string) error {
@@ -1836,15 +1855,24 @@ func showAddRouteFor(d meshcentral.Device) {
 		}
 		return nil
 	})
-	remotePort.OnTextChanged(func(string) { f.fl.SetRowVisible2(user.QWidget, isSSH()) })
+	showUser := func() {
+		f.fl.SetRowVisible2(user.QWidget, isSSH())
+		f.validate()
+	}
+	remotePort.OnTextChanged(func(string) { showUser() })
+	proto.OnCurrentIndexChanged(func(int) { showUser() })
 	pick := func(i int) {
 		remotePort.SetText(strconv.Itoa(choices[i].Port))
+		proto.SetCurrentIndex(0)
+		if choices[i].UDP {
+			proto.SetCurrentIndex(1)
+		}
 		target.SetText(choices[i].Target)
 	}
 	preset.OnActivated(pick)
-	// It opens on the preset of the last route started, by port as the
-	// user's presets may have moved.
-	last := max(0, slices.IndexFunc(choices, func(p routePreset) bool { return strconv.Itoa(p.Port) == pref("routePreset") }))
+	// It opens on the preset of the last route started, by port and
+	// protocol as the user's presets may have moved.
+	last := max(0, slices.IndexFunc(choices, func(p routePreset) bool { return portLabel(p.Port, p.UDP) == pref("routePreset") }))
 	preset.SetCurrentIndex(last)
 	pick(last)
 	localPort := f.entry("Local port", "", "auto", portValidator(true))
@@ -1862,7 +1890,8 @@ func showAddRouteFor(d meshcentral.Device) {
 	})
 	f.addFooter(openNow.QWidget)
 	f.show(0, func() {
-		setPref("routePreset", strconv.Itoa(choices[preset.CurrentIndex()].Port))
+		p := choices[preset.CurrentIndex()]
+		setPref("routePreset", portLabel(p.Port, p.UDP))
 		rp, _ := strconv.Atoi(remotePort.Text())
 		lp, _ := strconv.Atoi(localPort.Text())
 		t := strings.TrimSpace(target.Text())
@@ -1879,6 +1908,7 @@ func showAddRouteFor(d meshcentral.Device) {
 			LocalPort:   lp,
 			Target:      t,
 			RemotePort:  rp,
+			UDP:         isUDP(),
 		}, u, openNow.IsChecked())
 		tabs.SetCurrentWidget(routesTab)
 	})
@@ -1888,10 +1918,10 @@ func showAddRouteFor(d meshcentral.Device) {
 // it in Recent and opens it if asked. user is the ssh login of an SSH route,
 // a reused route takes it.
 func useRoute(device string, r *meshcentral.Route, user string, open bool) {
-	a := recentAction{Kind: "route", NodeID: r.NodeID, Device: device, BindAddress: r.BindAddress, LocalPort: r.LocalPort, Target: r.Target, RemotePort: r.RemotePort, User: user}
+	a := recentAction{Kind: "route", NodeID: r.NodeID, Device: device, BindAddress: r.BindAddress, LocalPort: r.LocalPort, Target: r.Target, RemotePort: r.RemotePort, UDP: r.UDP, User: user}
 	i := slices.IndexFunc(routes, func(ar *activeRoute) bool {
 		x := ar.route
-		return x.NodeID == r.NodeID && x.BindAddress == r.BindAddress && x.Target == r.Target && x.RemotePort == r.RemotePort &&
+		return x.NodeID == r.NodeID && x.BindAddress == r.BindAddress && x.Target == r.Target && x.RemotePort == r.RemotePort && x.UDP == r.UDP &&
 			(r.LocalPort == 0 || x.LocalPort == r.LocalPort)
 	})
 	if i >= 0 {
@@ -1908,7 +1938,7 @@ func useRoute(device string, r *meshcentral.Route, user string, open bool) {
 		saveRoutes()
 	}
 	recordRecent(a)
-	if open {
+	if open && opens(r) {
 		if err := openCmd(r, user)(); err != nil {
 			showError(err)
 		}
@@ -1922,7 +1952,7 @@ func startRoute(device, user string, r *meshcentral.Route) error {
 	}
 	routes = append(routes, &activeRoute{route: r, device: device, user: user})
 	rebuildRoutes()
-	logf("%s: listening on %s for port %d", device, localAddr(r), r.RemotePort)
+	logf("%s: listening on %s for port %s", device, localAddr(r), portLabel(r.RemotePort, r.UDP))
 	return nil
 }
 
@@ -1931,6 +1961,7 @@ func startRoute(device, user string, r *meshcentral.Route) error {
 type savedRoute struct {
 	Device, NodeID, BindAddress, Target string
 	LocalPort, RemotePort               int
+	UDP                                 bool   `json:",omitempty"`
 	User                                string `json:",omitempty"`
 }
 
@@ -1940,7 +1971,7 @@ func saveRoutes() {
 	var saved []savedRoute
 	for _, ar := range routes {
 		r := ar.route
-		saved = append(saved, savedRoute{ar.device, r.NodeID, r.BindAddress, r.Target, r.LocalPort, r.RemotePort, ar.user})
+		saved = append(saved, savedRoute{ar.device, r.NodeID, r.BindAddress, r.Target, r.LocalPort, r.RemotePort, r.UDP, ar.user})
 	}
 	if len(saved) == 0 {
 		setProfilePref(session.profile, "routes", "")
@@ -1958,9 +1989,9 @@ func restoreRoutes() {
 		return
 	}
 	for _, sr := range saved {
-		err := startRoute(sr.Device, sr.User, &meshcentral.Route{NodeID: sr.NodeID, BindAddress: sr.BindAddress, LocalPort: sr.LocalPort, Target: sr.Target, RemotePort: sr.RemotePort})
+		err := startRoute(sr.Device, sr.User, &meshcentral.Route{NodeID: sr.NodeID, BindAddress: sr.BindAddress, LocalPort: sr.LocalPort, Target: sr.Target, RemotePort: sr.RemotePort, UDP: sr.UDP})
 		if err != nil {
-			logf("%s: route for port %d not reopened, %v", sr.Device, sr.RemotePort, err)
+			logf("%s: route for port %s not reopened, %v", sr.Device, portLabel(sr.RemotePort, sr.UDP), err)
 		}
 	}
 	if len(routes) != len(saved) {
@@ -2489,7 +2520,7 @@ func sshUserValid(s string) error {
 func lastSSHUser(nodeID string) string {
 	var last *recentAction
 	for _, a := range recent {
-		if a.Kind == "route" && a.NodeID == nodeID && openKind(a.RemotePort) == "ssh" && (last == nil || a.Last > last.Last) {
+		if a.Kind == "route" && a.NodeID == nodeID && openKind(a.RemotePort, a.UDP) == "ssh" && (last == nil || a.Last > last.Last) {
 			last = a
 		}
 	}
@@ -2531,8 +2562,12 @@ func startCommand(cmd *exec.Cmd) error {
 	return nil
 }
 
+// opens says whether a route has an Open action, a UDP route only through
+// a preset with a link or a program.
+func opens(r *meshcentral.Route) bool { return openKind(r.RemotePort, r.UDP) != "none" }
+
 func copyText(r *meshcentral.Route, user string) string {
-	switch openKind(r.RemotePort) {
+	switch openKind(r.RemotePort, r.UDP) {
 	case "ssh":
 		return strings.Join(sshArgs(r, user), " ")
 	case "http", "https":
@@ -2545,14 +2580,14 @@ func copyText(r *meshcentral.Route, user string) string {
 
 // linkURL is a link preset's scheme://address:port for a route.
 func linkURL(r *meshcentral.Route) *url.URL {
-	p, _ := presetFor(r.RemotePort)
+	p, _ := presetFor(r.RemotePort, r.UDP)
 	return &url.URL{Scheme: p.Scheme, Host: localAddr(r)}
 }
 
 // webURL is the browser link for a route, https for the ports that serve TLS.
 func webURL(r *meshcentral.Route) *url.URL {
 	scheme := "http"
-	if openKind(r.RemotePort) == "https" {
+	if openKind(r.RemotePort, r.UDP) == "https" {
 		scheme = "https"
 	}
 	return &url.URL{Scheme: scheme, Host: localAddr(r)}
@@ -2562,7 +2597,9 @@ func webURL(r *meshcentral.Route) *url.URL {
 // SSH as user, the RDP client for RDP, a link or program preset's client
 // and the browser for any other port.
 func openCmd(r *meshcentral.Route, user string) func() error {
-	switch openKind(r.RemotePort) {
+	switch openKind(r.RemotePort, r.UDP) {
+	case "none":
+		return func() error { return errors.New("this route opens nothing, Copy gives its address") }
 	case "ssh":
 		return func() error { return openTerminal(sshArgs(r, user)) }
 	case "rdp":
@@ -2585,7 +2622,7 @@ func openCmd(r *meshcentral.Route, user string) func() error {
 		}
 	case "program":
 		return func() error {
-			p, _ := presetFor(r.RemotePort)
+			p, _ := presetFor(r.RemotePort, r.UDP)
 			device := ""
 			if i, ok := deviceIdx[r.NodeID]; ok {
 				device = deviceName(devices[i])

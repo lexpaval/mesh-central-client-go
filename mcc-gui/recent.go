@@ -30,6 +30,7 @@ type recentAction struct {
 	Target      string `json:",omitempty"`
 	LocalPort   int    `json:",omitempty"` // route, 0 for automatic
 	RemotePort  int    `json:",omitempty"`
+	UDP         bool   `json:",omitempty"` // route
 	User        string `json:",omitempty"` // SSH route's login
 	Command     string `json:",omitempty"`
 	AsUser      bool   `json:",omitempty"`
@@ -222,10 +223,10 @@ func recentRowData(a *recentAction) rowData {
 	case "desktop":
 		what, ic = "Desktop", "display"
 	case "route":
-		what, ic = service(a.RemotePort)
-		detail = fmt.Sprintf("port %d", a.RemotePort)
+		what, ic = service(a.RemotePort, a.UDP)
+		detail = "port " + portLabel(a.RemotePort, a.UDP)
 		if a.Target != "" {
-			detail = fmt.Sprintf("%s:%d", a.Target, a.RemotePort)
+			detail = a.Target + ":" + portLabel(a.RemotePort, a.UDP)
 		}
 		if a.User != "" {
 			detail = "as " + a.User + " · " + detail
@@ -281,7 +282,7 @@ func replayRecent(a *recentAction) {
 	case "desktop":
 		openDesktop(d, a.consent)
 	case "route":
-		useRoute(deviceName(d), &meshcentral.Route{NodeID: d.Id, BindAddress: a.BindAddress, LocalPort: a.LocalPort, Target: a.Target, RemotePort: a.RemotePort}, a.User, true)
+		useRoute(deviceName(d), &meshcentral.Route{NodeID: d.Id, BindAddress: a.BindAddress, LocalPort: a.LocalPort, Target: a.Target, RemotePort: a.RemotePort, UDP: a.UDP}, a.User, true)
 	case "command":
 		showRunCommandFor(d, a.Command, a.AsUser)
 	}

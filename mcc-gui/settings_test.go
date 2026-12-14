@@ -219,10 +219,10 @@ func TestRoutePresets(t *testing.T) {
 		if last := choices[len(choices)-1]; len(choices) != len(presets)+3 || last.Name != "Jump host" || choices[len(presets)+1].Target != "192.0.2.50" {
 			t.Errorf("Add route offers %+v", choices)
 		}
-		if name, ic := service(4443); name != "Portal" || ic != "globe" {
+		if name, ic := service(4443, false); name != "Portal" || ic != "globe" {
 			t.Errorf("port 4443 is %q with %q", name, ic)
 		}
-		if name, _ := service(22); name != "SSH" {
+		if name, _ := service(22, false); name != "SSH" {
 			t.Errorf("port 22 is %q", name)
 		}
 		r := &meshcentral.Route{NodeID: "n", LocalPort: 40000, RemotePort: 4443}
@@ -256,12 +256,49 @@ func TestRoutePresets(t *testing.T) {
 		if p := customPresets(); len(p) != 2 || p[0].Name != "Portal" || settingsTab.presets.TopLevelItemCount() != 2 {
 			t.Errorf("after removing: %+v", p)
 		}
-		if _, ok := presetFor(3000); ok {
+		if _, ok := presetFor(3000, false); ok {
 			t.Error("the removed preset still names its port")
 		}
 		settingsTab.close()
 		if tabs.Count() != 2 || settingsTab != nil {
 			t.Errorf("%d tabs after closing Settings", tabs.Count())
+		}
+	})
+}
+
+// A UDP preset is told apart from a TCP one on the same port. A UDP route
+// opens only with a link or a program, and Copy gives its address.
+func TestUDPRoutePresets(t *testing.T) {
+	ui(t, func() {
+		saveCustomPresets([]routePreset{
+			{Name: "Zone transfer", Port: 53, Open: "http"},
+			{Name: "Resolver", Port: 53, UDP: true, Open: "none"},
+			{Name: "Game", Port: 27015, UDP: true, Open: "program", Program: "game"},
+			{Name: "Edited", Port: 9999, UDP: true, Open: "https"}, // hand-edited prefs
+		})
+		if name, _ := service(53, false); name != "Zone transfer" {
+			t.Errorf("53/tcp is %q", name)
+		}
+		if name, _ := service(53, true); name != "Resolver" {
+			t.Errorf("53/udp is %q", name)
+		}
+		if name, _ := service(514, true); name != "Syslog" {
+			t.Errorf("514/udp is %q", name)
+		}
+		if name, _ := service(22, true); name != "UDP 22" {
+			t.Errorf("22/udp is %q", name)
+		}
+		for port, want := range map[int]string{53: "none", 27015: "program", 9999: "none", 22: "none", 80: "none"} {
+			if got := openKind(port, true); got != want {
+				t.Errorf("%d/udp opens with %q, want %q", port, got, want)
+			}
+		}
+		r := &meshcentral.Route{LocalPort: 40000, RemotePort: 53, UDP: true}
+		if opens(r) || copyText(r, "") != "127.0.0.1:40000" || openCmd(r, "")() == nil {
+			t.Errorf("53/udp opens %v, copies %q", opens(r), copyText(r, ""))
+		}
+		if r.RemotePort = 27015; !opens(r) {
+			t.Error("a UDP program preset doesn't open")
 		}
 	})
 }
@@ -304,7 +341,7 @@ func TestCustomClientPresets(t *testing.T) {
 		if got := copyText(r, ""); got != "sftp://127.0.0.1:40000" {
 			t.Errorf("link copy %q", got)
 		}
-		if name, ic := service(22); name != "Files" || ic != "arrow-up-right-from-square" {
+		if name, ic := service(22, false); name != "Files" || ic != "arrow-up-right-from-square" {
 			t.Errorf("link preset is %q with %q", name, ic)
 		}
 		r.RemotePort = 5900
@@ -324,7 +361,7 @@ func TestCustomClientPresets(t *testing.T) {
 		// Browse) and its form.
 		settingsTab.editPreset(-1)
 		var d *qt.QDialog
-		var open *qt.QComboBox
+		var combos []*qt.QComboBox
 		var edits []*qt.QLineEdit
 		var ok *qt.QPushButton
 		for _, w := range qt.QApplication_TopLevelWidgets() {
@@ -335,7 +372,7 @@ func TestCustomClientPresets(t *testing.T) {
 			for _, o := range w.Children() {
 				switch {
 				case o.Inherits("QComboBox"):
-					open = qt.UnsafeNewQComboBox(o.UnsafePointer())
+					combos = append(combos, qt.UnsafeNewQComboBox(o.UnsafePointer()))
 				case o.Inherits("QLineEdit"):
 					edits = append(edits, qt.UnsafeNewQLineEdit(o.UnsafePointer()))
 				case o.Inherits("QDialogButtonBox"):
@@ -343,9 +380,10 @@ func TestCustomClientPresets(t *testing.T) {
 				}
 			}
 		}
-		if d == nil || open == nil || ok == nil || len(edits) != 5 {
-			t.Fatalf("dialog %v, combo %v, %d line edits", d != nil, open != nil, len(edits))
+		if d == nil || len(combos) != 2 || ok == nil || len(edits) != 5 {
+			t.Fatalf("dialog %v, %d combos, %d line edits", d != nil, len(combos), len(edits))
 		}
+		proto, open := combos[0], combos[1] // Protocol, Open with
 		fl := qt.UnsafeNewQFormLayout(d.Layout().ItemAt(0).Layout().UnsafePointer())
 		shown := func(e *qt.QLineEdit) bool { return fl.IsRowVisibleWithWidget(e.QWidget) }
 		scheme, args := edits[3], edits[4]
@@ -367,8 +405,13 @@ func TestCustomClientPresets(t *testing.T) {
 		if !ok.IsEnabled() {
 			t.Error("OK disabled with a scheme")
 		}
+		// UDP offers a link, a program or nothing, and keeps the link.
+		proto.SetCurrentIndex(1)
+		if open.Count() != 3 || open.CurrentText() != "Link (scheme://)" || !shown(scheme) {
+			t.Errorf("UDP offers %d, picked %q", open.Count(), open.CurrentText())
+		}
 		d.Accept()
-		if got := customPresets(); len(got) != 3 || got[2] != (routePreset{Name: "Share", Port: 445, Open: "link", Scheme: "smb"}) {
+		if got := customPresets(); len(got) != 3 || got[2] != (routePreset{Name: "Share", Port: 445, UDP: true, Open: "link", Scheme: "smb"}) {
 			t.Errorf("saved %+v", got)
 		}
 	})

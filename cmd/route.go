@@ -17,7 +17,7 @@ import (
 var routeCmd = &cobra.Command{
 	Use:     "route",
 	Aliases: []string{"r"},
-	Short:   "Forward TCP traffic to specified Node",
+	Short:   "Forward TCP or UDP traffic to specified Node",
 	Long:    ``,
 	Run: func(cmd *cobra.Command, args []string) {
 
@@ -25,6 +25,7 @@ var routeCmd = &cobra.Command{
 		nodeID, _ := cmd.Flags().GetString("nodeid")
 		debug, _ := cmd.Flags().GetBool("debug")
 		insecure, _ := cmd.Flags().GetBool("insecure")
+		udp, _ := cmd.Flags().GetBool("udp")
 
 		bindaddr, localport, target, remoteport, err := parseBindAddress(bindAddress)
 		if err != nil {
@@ -37,12 +38,17 @@ var routeCmd = &cobra.Command{
 			LocalPort:   localport,
 			Target:      target,
 			RemotePort:  remoteport,
+			UDP:         udp,
 		}
 		if err := route.Start(); err != nil {
 			fmt.Println(err)
 			os.Exit(1)
 		}
-		fmt.Printf("Redirecting %s to remote port %d.\n", net.JoinHostPort(cmp.Or(bindaddr, "127.0.0.1"), strconv.Itoa(route.LocalPort)), remoteport)
+		proto := "TCP"
+		if udp {
+			proto = "UDP"
+		}
+		fmt.Printf("Redirecting %s %s to remote port %d.\n", proto, net.JoinHostPort(cmp.Or(bindaddr, "127.0.0.1"), strconv.Itoa(route.LocalPort)), remoteport)
 		fmt.Println("Press ctrl-c to exit.")
 		select {}
 	},
@@ -53,6 +59,7 @@ func init() {
 
 	routeCmd.Flags().StringP("nodeid", "i", "", "Mesh Central Node ID")
 	routeCmd.Flags().StringP("bind-address", "L", "", "[bind_address:]localport:target:remoteport, localport:remoteport or remoteport; enclose IPv6 addresses in brackets")
+	routeCmd.Flags().BoolP("udp", "u", false, "Forward UDP instead of TCP (the agent reaches IPv4 targets only)")
 	routeCmd.Flags().BoolP("insecure", "k", false, "Skip TLS certificate verification (insecure, for testing only)")
 	routeCmd.Flags().BoolP("debug", "", false, "Enable debug logging")
 }

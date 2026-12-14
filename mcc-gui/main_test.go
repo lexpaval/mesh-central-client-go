@@ -625,6 +625,36 @@ func TestRoutesReopen(t *testing.T) {
 	})
 }
 
+// A UDP route reopens as UDP, on the port it got, and has no Open button.
+func TestUDPRouteReopens(t *testing.T) {
+	ui(t, func() {
+		session.profile = "p"
+		defer func() {
+			for _, ar := range routes {
+				ar.route.Close()
+			}
+			routes = nil
+			setProfilePref("p", "routes", "")
+		}()
+		if err := startRoute("dev", "", &meshcentral.Route{NodeID: "node//1", RemotePort: 53, UDP: true}); err != nil {
+			t.Error(err)
+			return
+		}
+		saveRoutes()
+		port := routes[0].route.LocalPort
+		routes[0].route.Close()
+		routes = nil
+		restoreRoutes()
+		if len(routes) != 1 || !routes[0].route.UDP || routes[0].route.LocalPort != port || len(routeRows) != 1 {
+			t.Errorf("reopened %+v", routes)
+			return
+		}
+		if !routeRows[0].open.IsHidden() {
+			t.Error("a UDP route without a preset shows Open")
+		}
+	})
+}
+
 func TestRDPURL(t *testing.T) {
 	r := &meshcentral.Route{LocalPort: 40123, RemotePort: 3389}
 	if got := rdpURL(r, "linux").String(); got != "rdp://127.0.0.1:40123" {
@@ -1124,7 +1154,7 @@ func TestAddRouteRemembersPreset(t *testing.T) {
 				var c *qt.QComboBox
 				var edits []*qt.QLineEdit
 				for _, o := range w.Children() {
-					if o.Inherits("QComboBox") {
+					if o.Inherits("QComboBox") && c == nil { // Preset, then Protocol
 						c = qt.UnsafeNewQComboBox(o.UnsafePointer())
 					} else if o.Inherits("QLineEdit") {
 						edits = append(edits, qt.UnsafeNewQLineEdit(o.UnsafePointer()))
@@ -1150,6 +1180,22 @@ func TestAddRouteRemembersPreset(t *testing.T) {
 		d, c, port = open()
 		if c.CurrentText() != "RDP (3389)" || port.Text() != "3389" {
 			t.Errorf("reopened on %q, port %q", c.CurrentText(), port.Text())
+		}
+		d.Reject()
+
+		// A UDP preset is remembered with its protocol and starts a UDP route.
+		saveCustomPresets([]routePreset{{Name: "Resolver", Port: 53, UDP: true, Open: "none"}})
+		defer saveCustomPresets(nil)
+		d, c, _ = open()
+		c.SetCurrentIndex(c.FindText("Resolver (53/udp)"))
+		c.Activated(c.CurrentIndex())
+		d.Accept()
+		if pref("routePreset") != "53/udp" || len(routes) == 0 || !routes[len(routes)-1].route.UDP {
+			t.Errorf("remembered %q, last route %+v", pref("routePreset"), routes)
+		}
+		d, c, _ = open()
+		if c.CurrentText() != "Resolver (53/udp)" {
+			t.Errorf("reopened on %q", c.CurrentText())
 		}
 		d.Reject()
 	})

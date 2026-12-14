@@ -62,7 +62,7 @@ One login covers every device. The desktop app and the CLI share profiles, crede
   <img alt="MeshCentral Client Desktop tab showing a remote screen with the display, quality and input toolbar" src="docs/screenshots/light-desktop.png" width="1200">
 </picture>
 
-**Routes.** Add as many port forwards per device as needed; each starts and stops on its own and reopens on the same local port at the next connect. **Open** launches the matching client: the browser for web ports, `ssh` in a terminal, and `mstsc` or the system's `rdp://` handler for RDP. **Copy** gives the device's node ID, or a ready `~/.ssh/config` block for `ssh` and VS Code Remote-SSH.
+**Routes.** Add as many TCP or UDP port forwards per device as needed; each starts and stops on its own and reopens on the same local port at the next connect. **Open** launches the matching client: the browser for web ports, `ssh` in a terminal, and `mstsc` or the system's `rdp://` handler for RDP. **Copy** gives the device's node ID, or a ready `~/.ssh/config` block for `ssh` and VS Code Remote-SSH. A UDP route opens only through a link or program preset; see [UDP routes](#udp-routes) for what the agent supports.
 
 **Devices without an agent.** Devices in a "Local devices" group show as online, since nothing reports their state, with their address and "no agent". Double-click or **SSH** opens a terminal tab where the server logs in to the device itself, as the web UI's SSH does. It uses the login the server keeps for you, or asks for a user and a password or private key and can save it on the server. The device's menu offers **SSH with another login** and **Forget SSH login**. The server needs `"ssh": true` in its domain settings.
 
@@ -86,7 +86,7 @@ One login covers every device. The desktop app and the CLI share profiles, crede
 
 **Session visibility.** Tabs and routes are marked when the server records the session. When a device asks its local user for consent, the tab shows the agent's message until access is granted. **User consent**, in the device's menu, toolbar and quick actions, asks the user even where the server doesn't require it: for the desktop, a shell or files, and for the desktop with or without a privacy bar on the device's screen, from which the user can end the session. As in the web UI, this only adds to the server's consent policy. The log keeps a line for each session start, consent, recording, end, and every control connection drop and reconnect.
 
-**Settings** apply immediately and are kept per profile: theme, the double-click action, auto-connect on start, and **route presets**. A preset sets a name, remote port, optional target host and the client to open: browser, SSH terminal, RDP client, any URL scheme (`sftp://`, `vnc://`, `smb://`) handled by the OS, or a program with arguments, where `%L`, `%P` and `%N` are the local address, local port and device name. Presets appear in **Add route** and in quick actions.
+**Settings** apply immediately and are kept per profile: theme, the double-click action, auto-connect on start, and **route presets**. A preset sets a name, remote port and protocol, optional target host and the client to open: browser, SSH terminal, RDP client, any URL scheme (`sftp://`, `vnc://`, `smb://`) handled by the OS, a program with arguments (`%L`, `%P` and `%N` are the local address, local port and device name), or nothing. Presets appear in **Add route** and in quick actions.
 
 Screenshots come from a local dummy server with fictional devices; no real account or device is involved.
 
@@ -109,6 +109,7 @@ mcc ssh admin -i <nodeid> --key ~/.ssh/id_ed25519 --save   # No agent: log in wi
 
 mcc route -L 8080:127.0.0.1:80 -i <nodeid>  # Forward local 8080 to port 80 on the device
 mcc route -L 80                             # Pick the device interactively, random local port
+mcc route -u -L 5353:192.0.2.1:53 -i <nodeid>  # UDP: local 5353 to DNS on a host the device reaches
 
 mcc files ls  -i <nodeid> /var/log          # No path lists drives on Windows
 mcc files get -i <nodeid> /etc/hosts .      # "-" as target writes to stdout
@@ -147,6 +148,10 @@ remoteport
 ```
 
 `bind_address` defaults to `127.0.0.1` (use `0.0.0.0` or `[::]` for all interfaces). `localport` is random when omitted. `target` defaults to the device itself and can be any host the device reaches. Put IPv6 addresses in brackets and quote the whole specification: `mcc route -L '8080:[2001:db8::10]:80'`. Scoped addresses such as `[fe80::1%eth0]` work on both ends.
+
+### UDP routes
+
+`-u` (or **Protocol: UDP** in the app) forwards datagrams instead of connections. Each local client address gets its own tunnel, closed after a minute without traffic either way. The MeshCentral agent sends UDP from an IPv4 socket, so IPv6 targets are refused. Replies must come from the port the datagrams went to: DNS, NTP, SNMP, syslog and most request and reply traffic work, protocols that move to another port (TFTP transfers, SIP media) don't.
 
 ### SSH config and VS Code Remote-SSH
 

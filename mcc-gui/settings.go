@@ -156,11 +156,12 @@ func openDefault(d meshcentral.Device) {
 }
 
 // routePreset is a remote port the Add route dialog offers, the user's own
-// besides the built-in ones. Routes to its port take its name, and Open
-// starts its client.
+// besides the built-in ones. Routes to its port and protocol take its name,
+// and Open starts its client.
 type routePreset struct {
 	Name    string
 	Port    int
+	UDP     bool   `json:",omitempty"`
 	Target  string `json:",omitempty"` // "" for the device itself
 	Open    string // an openKinds value
 	Scheme  string `json:",omitempty"` // Open "link": scheme://address:port in its default app
@@ -171,7 +172,34 @@ type routePreset struct {
 // openKinds are the clients a route can open with.
 var openKinds = []choice{{"http", "Browser (http://)", "globe"}, {"https", "Browser (https://)", "globe"},
 	{"ssh", "SSH in a terminal", "terminal"}, {"rdp", "RDP client", "desktop"},
-	{"link", "Link (scheme://)", "arrow-up-right-from-square"}, {"program", "Program", "window-restore"}}
+	{"link", "Link (scheme://)", "arrow-up-right-from-square"}, {"program", "Program", "window-restore"},
+	{"none", "Nothing, Copy gives the address", "copy"}}
+
+// protocolCombo picks TCP or UDP, for Add route and presets.
+func protocolCombo(udp bool) *qt.QComboBox {
+	c := qt.NewQComboBox2()
+	c.AddItem("TCP")
+	c.AddItem("UDP")
+	if udp {
+		c.SetCurrentIndex(1)
+	}
+	c.SetToolTip("The agent sends UDP to IPv4 targets only, and replies must come from the port they were sent to")
+	return c
+}
+
+// opensWith says whether a route of that protocol can open with kind: a UDP
+// one only with a link, a program or nothing.
+func opensWith(kind string, udp bool) bool {
+	return !udp || kind == "link" || kind == "program" || kind == "none"
+}
+
+// portLabel is a remote port as routes show it, 53/udp for UDP.
+func portLabel(port int, udp bool) string {
+	if udp {
+		return strconv.Itoa(port) + "/udp"
+	}
+	return strconv.Itoa(port)
+}
 
 // openLabel says what a preset opens with, in the Settings list.
 func openLabel(p routePreset) string {
@@ -263,9 +291,9 @@ func saveCustomPresets(p []routePreset) {
 	refreshRows()
 }
 
-// presetFor is the user's preset for port, if any.
-func presetFor(port int) (routePreset, bool) {
-	i := slices.IndexFunc(customPresets(), func(p routePreset) bool { return p.Port == port })
+// presetFor is the user's preset for port and protocol, if any.
+func presetFor(port int, udp bool) (routePreset, bool) {
+	i := slices.IndexFunc(customPresets(), func(p routePreset) bool { return p.Port == port && p.UDP == udp })
 	if i < 0 {
 		return routePreset{}, false
 	}
@@ -274,10 +302,13 @@ func presetFor(port int) (routePreset, bool) {
 
 // openKind is how a route to port opens: a preset's choice, or by the
 // well-known ports. "" opens the browser over HTTP, Copy then copies the
-// address alone.
-func openKind(port int) string {
-	if p, ok := presetFor(port); ok {
+// address alone. UDP opens nothing unless a preset says so.
+func openKind(port int, udp bool) string {
+	if p, ok := presetFor(port, udp); ok && opensWith(p.Open, udp) {
 		return p.Open
+	}
+	if udp {
+		return "none"
 	}
 	switch port {
 	case 22:
@@ -401,7 +432,7 @@ func (sp *settingsPage) build() {
 
 	box := qt.NewQGroupBox3("Route presets")
 	bl := qt.NewQVBoxLayout(box.QWidget)
-	hint := qt.NewQLabel3("Your own ports for Add route, after the built-in ones. Routes to a preset's port take its name and open with its client.")
+	hint := qt.NewQLabel3("Your own ports for Add route, after the built-in ones. Routes to a preset's port and protocol take its name and open with its client.")
 	hint.SetWordWrap(true)
 	hint.SetForegroundRole(qt.QPalette__PlaceholderText)
 	bl.AddWidget(hint.QWidget)
@@ -464,7 +495,7 @@ func (sp *settingsPage) selected() int {
 func (sp *settingsPage) fill() {
 	sp.presets.Clear()
 	for _, p := range customPresets() {
-		sp.presets.AddTopLevelItem(qt.NewQTreeWidgetItem2([]string{p.Name, strconv.Itoa(p.Port), cmp.Or(p.Target, "device"), openLabel(p)}))
+		sp.presets.AddTopLevelItem(qt.NewQTreeWidgetItem2([]string{p.Name, portLabel(p.Port, p.UDP), cmp.Or(p.Target, "device"), openLabel(p)}))
 	}
 	for i := range 4 {
 		sp.presets.ResizeColumnToContents(i)
@@ -491,28 +522,46 @@ func (sp *settingsPage) editPreset(i int) {
 	if p.Port > 0 {
 		portText = strconv.Itoa(p.Port)
 	}
+	proto := protocolCombo(p.UDP)
+	isUDP := func() bool { return proto.CurrentIndex() == 1 }
 	port := f.entry("Remote port", portText, "", func(s string) error {
 		if err := portValidator(false)(s); err != nil {
 			return err
 		}
 		n, _ := strconv.Atoi(s)
 		for j, o := range presets {
-			if j != i && o.Port == n {
-				return fmt.Errorf("%s already uses port %d", o.Name, n)
+			if j != i && o.Port == n && o.UDP == isUDP() {
+				return fmt.Errorf("%s already uses port %s", o.Name, portLabel(n, o.UDP))
 			}
 		}
 		return nil
 	})
+	f.add("Protocol", proto.QWidget)
 	target := f.entry("Target host", p.Target, "the device itself", nil)
+	// Open with lists what the protocol can open with, a UDP route has no
+	// browser, SSH or RDP client.
 	open := qt.NewQComboBox2()
-	for j, k := range openKinds {
-		open.AddItem2(icon(k.icon), k.label)
-		if k.value == p.Open {
-			open.SetCurrentIndex(j)
+	var kinds []choice
+	kind := func() string {
+		if j := open.CurrentIndex(); j >= 0 && j < len(kinds) {
+			return kinds[j].value
 		}
+		return "none"
 	}
+	fillOpen := func(want string) {
+		kinds = slices.DeleteFunc(slices.Clone(openKinds), func(c choice) bool { return !opensWith(c.value, isUDP()) })
+		open.Clear()
+		for _, k := range kinds {
+			open.AddItem2(icon(k.icon), k.label)
+		}
+		j := slices.IndexFunc(kinds, func(c choice) bool { return c.value == want })
+		if j < 0 {
+			j = slices.IndexFunc(kinds, func(c choice) bool { return c.value == "none" })
+		}
+		open.SetCurrentIndex(j)
+	}
+	fillOpen(p.Open)
 	f.add("Open with", open.QWidget)
-	kind := func() string { return openKinds[open.CurrentIndex()].value }
 	// Scheme for a link, Program and Arguments for a program, shown while
 	// Open with is one.
 	scheme := f.entry("Scheme", p.Scheme, "e.g. sftp, vnc, ftp, smb", func(s string) error {
@@ -553,6 +602,10 @@ func (sp *settingsPage) editPreset(i int) {
 		f.validate()
 	}
 	open.OnCurrentIndexChanged(func(int) { showRows() })
+	proto.OnCurrentIndexChanged(func(int) {
+		fillOpen(kind())
+		showRows()
+	})
 	showRows()
 	name.SetMinimumWidth(240)
 	f.show(0, func() {
@@ -565,6 +618,7 @@ func (sp *settingsPage) editPreset(i int) {
 			p.Program, p.Args = strings.TrimSpace(program.Text()), strings.TrimSpace(args.Text())
 		}
 		p.Port, _ = strconv.Atoi(port.Text())
+		p.UDP = isUDP()
 		if p.Target == "127.0.0.1" { // the device itself, as Add route takes it
 			p.Target = ""
 		}

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -226,5 +227,85 @@ func TestShellReportsAgentMessages(t *testing.T) {
 	}
 	if want := []string{"Waiting for user to grant access...", ""}; !slices.Equal(notices, want) || out.String() != "data" {
 		t.Errorf("notices %q, output %q", notices, out.String())
+	}
+}
+
+func TestUDPRouteForwarding(t *testing.T) {
+	var tunnels atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if q.Get("udpport") != "53" || q.Get("udpaddr") != "192.0.2.1" || q.Has("tcpport") {
+			t.Errorf("incorrect relay target: %s", r.URL.RawQuery)
+		}
+		ws, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer ws.Close()
+		tunnels.Add(1)
+		ws.WriteMessage(websocket.TextMessage, []byte("c"))
+		for {
+			kind, data, err := ws.ReadMessage()
+			if err != nil {
+				return
+			}
+			if kind == websocket.BinaryMessage { // each datagram comes back as its own
+				ws.WriteMessage(kind, append([]byte("re:"), data...))
+			}
+		}
+	}))
+	defer server.Close()
+
+	serverURL, insecure, idle := settings.ServerURL, settings.Insecure, udpIdle
+	settings.ServerURL = "wss" + strings.TrimPrefix(server.URL, "https") + "/meshrelay.ashx"
+	settings.Insecure = true
+	udpIdle = 200 * time.Millisecond
+	defer func() { settings.ServerURL, settings.Insecure, udpIdle = serverURL, insecure, idle }()
+
+	route := &Route{Target: "192.0.2.1", RemotePort: 53, UDP: true, Out: io.Discard}
+	if err := route.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer route.Close()
+	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(route.LocalPort))
+	for _, name := range []string{"a", "b"} {
+		client, err := net.Dial("udp", addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer client.Close()
+		client.SetDeadline(time.Now().Add(5 * time.Second))
+		for _, d := range []string{name + "1", name + "2"} {
+			if _, err := client.Write([]byte(d)); err != nil {
+				t.Fatal(err)
+			}
+			buf := make([]byte, 100)
+			n, err := client.Read(buf)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := string(buf[:n]); got != "re:"+d {
+				t.Fatalf("received %q, want %q", got, "re:"+d)
+			}
+		}
+	}
+	if n := tunnels.Load(); n != 2 {
+		t.Errorf("%d tunnels for two clients, want 2", n)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for route.Active() != 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if route.Active() != 0 {
+		t.Fatal("idle UDP tunnels were not closed")
+	}
+}
+
+func TestUDPRouteRefusesIPv6Target(t *testing.T) {
+	route := &Route{Target: "2001:db8::1", RemotePort: 53, UDP: true, Out: io.Discard}
+	if err := route.Start(); err == nil {
+		route.Close()
+		t.Fatal("an IPv6 UDP target was accepted")
 	}
 }
