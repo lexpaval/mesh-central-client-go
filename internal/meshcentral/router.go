@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+
+	"github.com/lexpaval/mesh-central-client-go/internal/progress"
 )
 
 // Route forwards a local TCP or UDP port to a port on a node, or on a host
@@ -142,9 +144,16 @@ func (r *Route) handleConn(conn net.Conn) {
 	if settings.debug {
 		fmt.Fprintln(r.Out, "Websocket connected")
 	}
-	cause := pumpBidirectional(wsConn, conn, conn, r.Out, r.markRecorded)
-	if errors.Is(cause, errTunnelNotEstablished) || errors.Is(cause, errTunnelNoData) {
-		fmt.Fprintf(r.Out, "Tunnel to remote port %d failed: %v\n", r.RemotePort, cause)
+	end := pumpBidirectional(wsConn, conn, conn, r.markRecorded)
+	r.mu.Lock()
+	stopped := r.closed
+	r.mu.Unlock()
+	switch {
+	case stopped:
+	case errors.Is(end.err, errTunnelNotEstablished) || errors.Is(end.err, errTunnelNoData):
+		fmt.Fprintf(r.Out, "Tunnel to remote port %d failed: %v\n", r.RemotePort, end.err)
+	case !end.clean() || settings.debug:
+		fmt.Fprintf(r.Out, "Tunnel from %s to remote port %d ended: %v\n", conn.RemoteAddr(), r.RemotePort, end)
 	}
 }
 
@@ -200,15 +209,57 @@ var (
 	errTunnelNoData         = errors.New("device accepted the tunnel but closed it without sending data (is a service listening on the remote port?)")
 )
 
+// The clean ends of a tunnel that carried data.
+var (
+	errLocalClosed = errors.New("closed by the local client")
+	errRelayClosed = errors.New("closed by the relay (the remote service, the agent or the server ended it)")
+)
+
+// tunnelEnd is how a tunnel ended: why, how long it was open, what it
+// carried and how long it had been idle.
+type tunnelEnd struct {
+	err        error // errLocalClosed or errRelayClosed for a clean close
+	open, idle time.Duration
+	sent, recv int64
+}
+
+// clean reports whether one side closed the tunnel normally after it carried data.
+func (e tunnelEnd) clean() bool {
+	return errors.Is(e.err, errLocalClosed) || errors.Is(e.err, errRelayClosed)
+}
+
+func (e tunnelEnd) String() string {
+	return fmt.Sprintf("%v (open %s, idle %s, %s sent, %s received)", e.err,
+		e.open.Round(time.Second), e.idle.Round(time.Second), progress.Size(e.sent), progress.Size(e.recv))
+}
+
+// relayEnded describes the error that ended reading from the relay, once
+// the tunnel carried data.
+func relayEnded(err error) error {
+	var ce *websocket.CloseError
+	switch {
+	case websocket.IsCloseError(err, websocket.CloseNormalClosure, websocket.CloseNoStatusReceived):
+		return errRelayClosed
+	case errors.As(err, &ce) && ce.Code == websocket.CloseAbnormalClosure:
+		return fmt.Errorf("connection to the server dropped without a close message (server, proxy or network): %w", err)
+	case errors.As(err, &ce):
+		return fmt.Errorf("relay closed the tunnel: %w", err)
+	}
+	return fmt.Errorf("connection to the server failed: %w", err)
+}
+
 // pumpBidirectional relays bytes between wsConn and a local stream (src/dst
 // may be the same net.Conn, or split streams like stdin/stdout). It blocks
-// until either side closes, then returns the error that caused the shutdown
-// (nil for a graceful WebSocket close or a clean EOF on src, or one of the
-// errTunnel* errors if the relay closes before any data flowed). It only closes
-// wsConn itself; closing src/dst is the caller's responsibility, since some
-// callers (stdin/stdout) must not be closed. recorded (may be nil) is called
-// if the relay says it records the tunnel.
-func pumpBidirectional(wsConn *websocket.Conn, src io.Reader, dst io.Writer, debugOut io.Writer, recorded func()) error {
+// until either side closes, then returns how the tunnel ended: the first
+// side to close or fail, or one of the errTunnel* errors if the relay closed
+// before any data flowed. It only closes wsConn itself; closing src/dst is
+// the caller's responsibility, since some callers (stdin/stdout) must not be
+// closed. recorded (may be nil) is called if the relay says it records the
+// tunnel.
+func pumpBidirectional(wsConn *websocket.Conn, src io.Reader, dst io.Writer, recorded func()) tunnelEnd {
+	start := time.Now()
+	var sent, recv, last atomic.Int64 // last: unix nanoseconds of the last data either way
+	last.Store(start.UnixNano())
 	done := make(chan struct{})
 	var once sync.Once
 	var cause error
@@ -228,17 +279,13 @@ func pumpBidirectional(wsConn *websocket.Conn, src io.Reader, dst io.Writer, deb
 		for {
 			messageType, message, err := wsConn.ReadMessage()
 			if err != nil {
-				if !established {
+				switch {
+				case !established:
 					closeAll(errTunnelNotEstablished)
-				} else if !gotData {
+				case !gotData:
 					closeAll(errTunnelNoData)
-				} else if websocket.IsCloseError(err, websocket.CloseNormalClosure, websocket.CloseGoingAway, websocket.CloseNoStatusReceived) {
-					closeAll(nil)
-				} else {
-					if settings.debug {
-						fmt.Fprintln(debugOut, "WebSocket read error:", err)
-					}
-					closeAll(err)
+				default:
+					closeAll(relayEnded(err))
 				}
 				return
 			}
@@ -250,11 +297,10 @@ func pumpBidirectional(wsConn *websocket.Conn, src io.Reader, dst io.Writer, deb
 			}
 			if messageType == websocket.BinaryMessage && len(message) > 0 {
 				established, gotData = true, true
+				recv.Add(int64(len(message)))
+				last.Store(time.Now().UnixNano())
 				if _, err := dst.Write(message); err != nil {
-					if settings.debug {
-						fmt.Fprintln(debugOut, "Write error (WS -> dst):", err)
-					}
-					closeAll(err)
+					closeAll(fmt.Errorf("writing to the local client failed: %w", err))
 					return
 				}
 			}
@@ -267,22 +313,18 @@ func pumpBidirectional(wsConn *websocket.Conn, src io.Reader, dst io.Writer, deb
 		for {
 			n, err := src.Read(buf)
 			if n > 0 {
+				sent.Add(int64(n))
+				last.Store(time.Now().UnixNano())
 				if werr := wsConn.WriteMessage(websocket.BinaryMessage, buf[:n]); werr != nil {
-					if settings.debug {
-						fmt.Fprintln(debugOut, "WebSocket write error:", werr)
-					}
-					closeAll(werr)
+					closeAll(fmt.Errorf("sending to the server failed: %w", werr))
 					return
 				}
 			}
 			if err != nil {
 				if err == io.EOF {
-					closeAll(nil) // src closed: session ended normally
+					closeAll(errLocalClosed)
 				} else {
-					if settings.debug {
-						fmt.Fprintln(debugOut, "Read error (src -> WS):", err)
-					}
-					closeAll(err)
+					closeAll(fmt.Errorf("reading from the local client failed: %w", err))
 				}
 				return
 			}
@@ -290,7 +332,9 @@ func pumpBidirectional(wsConn *websocket.Conn, src io.Reader, dst io.Writer, deb
 	}()
 
 	<-done
-	return cause
+	now := time.Now()
+	return tunnelEnd{err: cause, open: now.Sub(start), idle: now.Sub(time.Unix(0, last.Load())),
+		sent: sent.Load(), recv: recv.Load()}
 }
 
 // StartProxyRouter runs the SSH ProxyCommand tunnel: stdin/stdout of this
@@ -315,11 +359,14 @@ func StartProxyRouter(r *Route) {
 		fmt.Fprintf(os.Stderr, "Proxy WebSocket connected\n")
 	}
 
-	cause := pumpBidirectional(wsConn, os.Stdin, os.Stdout, os.Stderr, nil)
+	end := pumpBidirectional(wsConn, os.Stdin, os.Stdout, nil)
 
-	if cause != nil {
-		fmt.Fprintf(os.Stderr, "\nProxy tunnel to MeshCentral lost: %v\n", cause)
+	if !end.clean() {
+		fmt.Fprintf(os.Stderr, "\nProxy tunnel to MeshCentral lost: %v\n", end)
 		os.Exit(1)
+	}
+	if settings.debug {
+		fmt.Fprintf(os.Stderr, "Proxy tunnel ended: %v\n", end)
 	}
 	os.Exit(0)
 }

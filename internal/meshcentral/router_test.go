@@ -116,14 +116,91 @@ func TestPumpReportsRecording(t *testing.T) {
 		defer srcW.Close()
 		var dst bytes.Buffer
 		recorded := false
-		if err := pumpBidirectional(relay(t, join), src, &dst, io.Discard, func() { recorded = true }); err != nil {
-			t.Fatalf("%q: %v", join, err)
+		if end := pumpBidirectional(relay(t, join), src, &dst, func() { recorded = true }); end.err != errRelayClosed {
+			t.Fatalf("%q: %v", join, end)
 		}
 		if recorded != want || dst.String() != "data" {
 			t.Errorf("%q: recorded=%v, got %q", join, recorded, dst.String())
 		}
 	}
 }
+
+// relayThen plays a relay that joins, sends one chunk, then ends the way
+// finish does.
+func relayThen(t *testing.T, finish func(*websocket.Conn)) *websocket.Conn {
+	up := websocket.Upgrader{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := up.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		c.WriteMessage(websocket.TextMessage, []byte("c"))
+		c.WriteMessage(websocket.BinaryMessage, []byte("data"))
+		finish(c)
+	}))
+	t.Cleanup(srv.Close)
+	ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ws
+}
+
+func TestPumpReportsHowTunnelEnded(t *testing.T) {
+	waitClient := func(c *websocket.Conn) { // until the client hangs up
+		for {
+			if _, _, err := c.ReadMessage(); err != nil {
+				return
+			}
+		}
+	}
+	cases := []struct {
+		name   string
+		finish func(*websocket.Conn)
+		local  bool // the local client closes instead
+		want   string
+		clean  bool
+	}{
+		{"relay closes", func(c *websocket.Conn) {
+			c.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""))
+			waitClient(c)
+		}, false, "closed by the relay", true},
+		{"server connection drops", func(c *websocket.Conn) { c.NetConn().Close() }, false, "without a close message", false},
+		{"relay refuses", func(c *websocket.Conn) {
+			c.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "no"))
+			waitClient(c)
+		}, false, "close 1008", false},
+		{"local client closes", waitClient, true, "closed by the local client", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			src, srcW := io.Pipe()
+			defer srcW.Close()
+			got := make(chan struct{})
+			dst := writerFunc(func(p []byte) (int, error) {
+				if tc.local {
+					srcW.Write([]byte("request"))
+					srcW.Close()
+				}
+				close(got)
+				return len(p), nil
+			})
+			end := pumpBidirectional(relayThen(t, tc.finish), src, dst, nil)
+			<-got
+			if !strings.Contains(end.err.Error(), tc.want) || end.clean() != tc.clean {
+				t.Fatalf("got %v, clean=%v; want %q, clean=%v", end, end.clean(), tc.want, tc.clean)
+			}
+			if end.recv != 4 || (tc.local && end.sent != 7) {
+				t.Errorf("counted %d sent, %d received", end.sent, end.recv)
+			}
+		})
+	}
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
 
 func TestShellReportsRecording(t *testing.T) {
 	for join, want := range map[string]bool{"c": false, "cr": true} {

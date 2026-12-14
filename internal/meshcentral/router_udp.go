@@ -146,6 +146,8 @@ func (r *Route) handlePeer(key string, p *udpPeer) {
 				default:
 					if !established {
 						fmt.Fprintf(r.Out, "Tunnel to remote UDP port %d failed: %v\n", r.RemotePort, errTunnelNotEstablished)
+					} else if err := relayEnded(err); err != errRelayClosed || settings.debug {
+						fmt.Fprintf(r.Out, "UDP tunnel from %s to remote port %d ended: %v\n", key, r.RemotePort, err)
 					}
 				}
 				return
