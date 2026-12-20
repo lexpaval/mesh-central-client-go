@@ -2167,7 +2167,7 @@ func showAbout() {
 	}
 	v.AddSpacing(8)
 
-	desc := qt.NewQLabel3("Desktop client for MeshCentral: shells, files, remote desktop and port routes\nto your devices, sharing profiles and 2FA login with the mcc CLI.\nNot affiliated with MeshCentral.")
+	desc := qt.NewQLabel3("Desktop client for MeshCentral: shells, files, remote desktop and port routes\nto your devices, sharing profiles and 2FA login with the mcc CLI.")
 	// Release notes of this version when it's a release, the list otherwise.
 	const repo = "https://github.com/lexpaval/mesh-central-client-go"
 	notes := repo + "/releases"

@@ -2,8 +2,6 @@
 
 A native desktop and command-line client for [MeshCentral](https://github.com/Ylianst/MeshCentral). Shells, files, remote desktop and port forwarding for every device on a MeshCentral server, from Linux, Windows or macOS, without a browser.
 
-Not affiliated with the MeshCentral project.
-
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark.png">
   <img alt="MeshCentral Client showing grouped devices and SSH, RDP, and HTTPS routes" src="docs/screenshots/light.png" width="1200">
