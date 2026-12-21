@@ -106,6 +106,12 @@ func TestScreenshot(t *testing.T) {
 			}
 			menu.Close()
 		}
+		if more := moreMenu(); more != nil {
+			more.Popup(deviceBar.MapToGlobalWithQPoint(deviceBar.Rect().BottomRight()))
+			settle()
+			save(t, more.QWidget, filepath.Join(dir, variant+"-more-menu.png"))
+			more.Close()
+		}
 
 		// Quick actions: a search, then a device's actions.
 		openPalette()

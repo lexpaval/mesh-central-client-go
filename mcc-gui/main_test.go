@@ -62,14 +62,17 @@ func event(action, id string, pwr int) {
 }
 
 // The device toolbar names its buttons from the left as far as they fit,
-// so it never holds the device list wider.
+// then moves the rightmost to its ⋮ menu, so it never holds the device list
+// wider.
 func TestDeviceBarFits(t *testing.T) {
 	ui(t, func() {
 		tabs.Window().Resize(1300, 700)
 		tabs.Window().Show()
 	})
 	t.Cleanup(func() { mainthread.Wait(func() { tabs.Window().Hide() }) })
-	labels := func(width int) (named []string) {
+	// at lays the bar out width px wide and says which actions it names and
+	// which it shows.
+	at := func(width int) (named, shown []string) {
 		mainthread.Wait(func() {
 			qt.UnsafeNewQSplitter(devicePane.ParentWidget().UnsafePointer()).SetSizes([]int{width, 1300 - width})
 			settle()
@@ -77,22 +80,73 @@ func TestDeviceBarFits(t *testing.T) {
 				t.Errorf("at %d px the toolbar wants %d", width, deviceBar.SizeHint().Width())
 			}
 			for _, a := range deviceBar.Actions() {
+				if !a.IsVisible() {
+					continue
+				}
+				shown = append(shown, a.Text())
 				if qt.UnsafeNewQToolButton(deviceBar.WidgetForAction(a).UnsafePointer()).ToolButtonStyle() != qt.ToolButtonIconOnly {
 					named = append(named, a.Text())
 				}
 			}
 		})
-		return named
+		return named, shown
 	}
-	if named := labels(700); len(named) != 8 {
-		t.Errorf("wide, named %v", named)
+	if named, shown := at(700); len(named) != 7 || len(shown) != 8 {
+		t.Errorf("wide, named %v, shown %v", named, shown)
 	}
-	if named := labels(350); len(named) == 0 || len(named) == 8 || named[0] != "Shell" {
-		t.Errorf("narrower, named %v", named)
+	if named, shown := at(350); len(named) == 0 || len(named) == 7 || named[0] != "Shell" || len(shown) != 8 {
+		t.Errorf("narrower, named %v, shown %v", named, shown)
 	}
 	mainthread.Wait(func() {
+		// Narrower than the pane goes, as with more actions than fit.
+		deviceBar.Resize(120, deviceBar.Height())
+		var shown []string
+		for _, a := range deviceBar.Actions() {
+			if a.IsVisible() {
+				shown = append(shown, a.Text())
+			}
+		}
+		if deviceBar.SizeHint().Width() > 120 || len(shown) == 8 || shown[0] != "Shell" || shown[len(shown)-1] != "More" {
+			t.Errorf("at 120 px the toolbar wants %d, shows %v", deviceBar.SizeHint().Width(), shown)
+		}
 		if w := devicePane.MinimumSizeHint().Width(); w > 300 {
 			t.Errorf("the device list is at least %d px wide", w)
+		}
+	})
+}
+
+// The ⋮ menu offers what the device bar doesn't show, then what is never
+// on it.
+func TestMoreMenu(t *testing.T) {
+	ui(t, func() {
+		d := meshcentral.Device{Id: "a", MeshID: "m", Group: "G", Name: "a", Conn: 1, Pwr: 1, OS: "Ubuntu 24.04"}
+		setDevices([]meshcentral.Device{d})
+		setConnected(true)
+		selectedID = "a"
+		texts := func() (ts []string) {
+			m := moreMenu()
+			defer m.Delete()
+			for _, a := range m.Actions() {
+				if !a.IsSeparator() {
+					ts = append(ts, a.Text())
+				}
+			}
+			return ts
+		}
+		never := []string{"Notes…", "Power", "Copy node ID", "Copy SSH config…"}
+		if got := texts(); !slices.Equal(got, never) {
+			t.Errorf("with the whole bar showing, %v", got)
+		}
+		barActs["route"].SetVisible(false)
+		barActs["consent"].SetVisible(false)
+		if got, want := texts(), append([]string{"User consent", "Add route…"}, never...); !slices.Equal(got, want) {
+			t.Errorf("without consent and route, %v, want %v", got, want)
+		}
+		m := qt.NewQMenu2()
+		defer m.Delete()
+		deviceMenu(m, meshcentral.Device{Id: "a", Name: "a", Conn: 1}, nil)
+		if n := len(m.Actions()); n != 12 { // the right-click menu has it all, a separator too
+			t.Errorf("the right-click menu has %d entries", n)
 		}
 	})
 }

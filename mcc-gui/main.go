@@ -449,29 +449,25 @@ func buildUI() *qt.QWidget {
 	filterRow.AddWidget(hideListBtn.QWidget)
 	buildTree()
 
-	// The selected device's actions, named while the pane is wide enough,
-	// the ones that don't fit in the toolbar's » menu.
+	// The selected device's actions, named while the pane is wide enough.
+	// What doesn't fit moves to the ⋮ menu, with what is never on the bar.
 	deviceBar = qt.NewQToolBar3()
 	deviceBar.SetMovable(false)
 	deviceBar.SetFloatable(false)
 	size := deviceBar.Style().PixelMetric(qt.QStyle__PM_ButtonIconSize, nil, nil)
 	deviceBar.SetIconSize(qt.NewQSize2(size, size))
-	action := func(text, iconName, tip string, f func()) *qt.QAction {
+	barActs = map[string]*qt.QAction{}
+	action := func(key, text, iconName, tip string, f func()) *qt.QAction {
 		a := deviceBar.AddActionWithText(text)
 		themed(func() { a.SetIcon(icon(iconName)) })
 		a.SetToolTip(tip)
 		a.OnTriggered(f)
+		if key != "" {
+			barActs[key] = a
+		}
 		return a
 	}
-	// popupFor shows m below a's button, or at the pointer when a is in the
-	// » menu.
-	popupFor := func(m *qt.QMenu, a *qt.QAction) {
-		if w := deviceBar.WidgetForAction(a); w != nil && w.IsVisible() {
-			popupBelow(m, w)
-		} else {
-			m.Popup(qt.QCursor_Pos())
-		}
-	}
+	popupFor := func(m *qt.QMenu, a *qt.QAction) { popupBelow(m, deviceBar.WidgetForAction(a)) }
 	withDevice := func(f func(meshcentral.Device)) func() {
 		return func() {
 			if d, ok := selectedDevice(); ok {
@@ -479,18 +475,17 @@ func buildUI() *qt.QWidget {
 			}
 		}
 	}
-	var shellAct, copyAct *qt.QAction
-	shellAct = action("Shell", "terminal", "Open a shell on the device", withDevice(func(d meshcentral.Device) {
+	var shellAct, consentAct *qt.QAction
+	shellAct = action("shell", "Shell", "terminal", "Open a shell on the device", withDevice(func(d meshcentral.Device) {
 		if menu := shellMenu(d); menu != nil {
 			popupFor(menu, shellAct)
 		} else {
 			openShell(d, 1, consent{})
 		}
 	}))
-	deskAct := action("Desktop", "display", "Show and control the device's screen", withDevice(func(d meshcentral.Device) { openDesktop(d, consent{}) }))
-	filesAct := action("Files", "folder", "Browse, transfer and edit the device's files", withDevice(func(d meshcentral.Device) { openFilesTab(d, consent{}) }))
-	var consentAct *qt.QAction
-	consentAct = action("User consent", "user-check", "Open the desktop, a shell or files asking the device's user first, or with a privacy bar on its screen", withDevice(func(d meshcentral.Device) {
+	deskAct := action("desktop", "Desktop", "display", "Show and control the device's screen", withDevice(func(d meshcentral.Device) { openDesktop(d, consent{}) }))
+	filesAct := action("files", "Files", "folder", "Browse, transfer and edit the device's files", withDevice(func(d meshcentral.Device) { openFilesTab(d, consent{}) }))
+	consentAct = action("consent", "User consent", "user-check", "Open the desktop, a shell or files asking the device's user first, or with a privacy bar on its screen", withDevice(func(d meshcentral.Device) {
 		if !noAgent(d) {
 			popupFor(consentMenu(d, nil), consentAct)
 		}
@@ -501,17 +496,17 @@ func buildUI() *qt.QWidget {
 		{filesAct, meshcentral.CapFiles, filesAct.ToolTip()},
 		{consentAct, 0, consentAct.ToolTip()},
 	}
-	action("Details", "circle-info", "Show the device's details: system, hardware and network", withDevice(openDetails))
-	action("Run command", "play", "Run a command on the device", showRunCommand)
-	action("Add route", "plus", "Forward a local port to the device", showAddRoute)
-	copyAct = action("Copy", "copy", "Copy the device's node ID or SSH config", func() {
-		m := qt.NewQMenu(deviceBar.QWidget)
-		m.SetAttribute(qt.WA_DeleteOnClose)
-		m.AddAction2(icon("copy"), "Node ID").OnTriggered(copyNodeID)
-		m.AddAction2(icon("file-code"), "SSH config…").OnTriggered(showSSHConfig)
-		popupFor(m, copyAct)
+	action("details", "Details", "circle-info", "Show the device's details: system, hardware and network", withDevice(openDetails))
+	action("run", "Run command", "play", "Run a command on the device", showRunCommand)
+	action("route", "Add route", "plus", "Forward a local port to the device", showAddRoute)
+	var moreAct *qt.QAction
+	moreAct = action("", "More", "ellipsis-vertical", "More actions for the device", func() {
+		if m := moreMenu(); m != nil {
+			popupFor(m, moreAct)
+		}
 	})
-	// Names go beside the icons from the left as far as they fit.
+	// Names go beside the icons from the left as far as they fit, then the
+	// actions themselves leave from the right, ⋮ stays.
 	fitting := false
 	deviceBar.OnResizeEvent(func(super func(*qt.QResizeEvent), e *qt.QResizeEvent) {
 		super(e)
@@ -519,14 +514,21 @@ func buildUI() *qt.QWidget {
 			return
 		}
 		fitting = true
+		acts := deviceBar.Actions()
+		acts = acts[:len(acts)-1] // ⋮
 		var btns []*qt.QToolButton
-		for _, a := range deviceBar.Actions() {
+		for _, a := range acts {
+			a.SetVisible(true)
 			b := qt.UnsafeNewQToolButton(deviceBar.WidgetForAction(a).UnsafePointer())
 			b.SetToolButtonStyle(qt.ToolButtonTextBesideIcon)
 			btns = append(btns, b)
 		}
-		for i := len(btns) - 1; i >= 0 && deviceBar.SizeHint().Width() > e.Size().Width(); i-- {
+		fits := func() bool { return deviceBar.SizeHint().Width() <= e.Size().Width() }
+		for i := len(btns) - 1; i >= 0 && !fits(); i-- {
 			btns[i].SetToolButtonStyle(qt.ToolButtonIconOnly)
+		}
+		for i := len(acts) - 1; i >= 0 && !fits(); i-- {
+			acts[i].SetVisible(false)
 		}
 		fitting = false
 	})
@@ -786,50 +788,74 @@ func buildTree() {
 			return
 		}
 		deviceTree.SetCurrentItem(item)
-		if d.Local {
-			localDeviceMenu(m, d)
-			m.Popup(gp)
-			return
-		}
-		add := func(ic, text string, c int, f func()) {
-			a := m.AddAction2(icon(ic), text)
-			a.SetEnabled(d.Can(c))
-			a.OnTriggered(f)
-		}
-		if strings.Contains(strings.ToLower(d.OS), "windows") {
-			add("terminal", "Command prompt", meshcentral.CapTerminal, func() { openShell(d, 1, consent{}) })
-			add("terminal", "PowerShell", meshcentral.CapTerminal, func() { openShell(d, 6, consent{}) })
-		} else {
-			add("terminal", "Shell", meshcentral.CapTerminal, func() { openShell(d, 1, consent{}) })
-		}
-		add("folder", "Files", meshcentral.CapFiles, func() { openFilesTab(d, consent{}) })
-		add("display", "Desktop", meshcentral.CapDesktop, func() { openDesktop(d, consent{}) })
-		consentMenu(d, m)
-		m.AddAction2(icon("circle-info"), "Details").OnTriggered(func() { openDetails(d) })
-		m.AddAction2(icon("plus"), "Add route…").OnTriggered(showAddRoute)
-		m.AddAction2(icon("play"), "Run command…").OnTriggered(showRunCommand)
-		m.AddAction2(icon("note-sticky"), "Notes…").OnTriggered(func() { showNotes(d.Id, deviceName(d), false) })
-		addPowerMenu(m, d)
-		m.AddSeparator()
-		m.AddAction2(icon("copy"), "Copy node ID").OnTriggered(copyNodeID)
-		m.AddAction2(icon("file-code"), "Copy SSH config…").OnTriggered(showSSHConfig)
+		deviceMenu(m, d, nil)
 		m.Popup(gp)
 	})
 }
 
-// localDeviceMenu fills m for d, a device without an agent: SSH, details
-// and notes.
-func localDeviceMenu(m *qt.QMenu, d meshcentral.Device) {
-	m.AddAction2(icon("terminal"), "SSH").OnTriggered(func() { openWebSSH(d, false) })
-	if d.SSHSaved {
-		m.AddAction2(icon("terminal"), "SSH with another login…").OnTriggered(func() { openWebSSH(d, true) })
-		m.AddAction2(icon("trash-can"), "Forget SSH login…").OnTriggered(func() { forgetSSHLogin(d) })
+// deviceMenu fills m with what can be done to d, leaving out the device
+// bar's actions onBar says are showing: shell, desktop, files, consent,
+// details, run and route. nil leaves out none.
+func deviceMenu(m *qt.QMenu, d meshcentral.Device, onBar func(key string) bool) {
+	off := func(key string) bool { return key != "" && onBar != nil && onBar(key) }
+	add := func(key, ic, text string, ok bool, f func()) {
+		if !off(key) {
+			a := m.AddAction2(icon(ic), text)
+			a.SetEnabled(ok)
+			a.OnTriggered(f)
+		}
 	}
-	m.AddAction2(icon("circle-info"), "Details").OnTriggered(func() { openDetails(d) })
-	m.AddAction2(icon("note-sticky"), "Notes…").OnTriggered(func() { showNotes(d.Id, deviceName(d), false) })
+	notes := func() { showNotes(d.Id, deviceName(d), false) }
+	if d.Local { // no agent: SSH, details and notes
+		add("shell", "terminal", "SSH", true, func() { openWebSSH(d, false) })
+		if d.SSHSaved {
+			add("", "terminal", "SSH with another login…", true, func() { openWebSSH(d, true) })
+			add("", "trash-can", "Forget SSH login…", true, func() { forgetSSHLogin(d) })
+		}
+		add("details", "circle-info", "Details", true, func() { openDetails(d) })
+		add("", "note-sticky", "Notes…", true, notes)
+		m.AddSeparator()
+		add("", "copy", "Copy node ID", true, copyNodeID)
+		return
+	}
+	can := d.Can
+	if strings.Contains(strings.ToLower(d.OS), "windows") {
+		add("shell", "terminal", "Command prompt", can(meshcentral.CapTerminal), func() { openShell(d, 1, consent{}) })
+		add("shell", "terminal", "PowerShell", can(meshcentral.CapTerminal), func() { openShell(d, 6, consent{}) })
+	} else {
+		add("shell", "terminal", "Shell", can(meshcentral.CapTerminal), func() { openShell(d, 1, consent{}) })
+	}
+	add("files", "folder", "Files", can(meshcentral.CapFiles), func() { openFilesTab(d, consent{}) })
+	add("desktop", "display", "Desktop", can(meshcentral.CapDesktop), func() { openDesktop(d, consent{}) })
+	if !off("consent") {
+		consentMenu(d, m)
+	}
+	add("details", "circle-info", "Details", true, func() { openDetails(d) })
+	add("route", "plus", "Add route…", true, showAddRoute)
+	add("run", "play", "Run command…", true, showRunCommand)
+	add("", "note-sticky", "Notes…", true, notes)
+	addPowerMenu(m, d)
 	m.AddSeparator()
-	m.AddAction2(icon("copy"), "Copy node ID").OnTriggered(copyNodeID)
+	add("", "copy", "Copy node ID", true, copyNodeID)
+	add("", "file-code", "Copy SSH config…", true, showSSHConfig)
 }
+
+// moreMenu is the device bar's ⋮ menu: the selected device's right-click
+// menu without what shows on the bar, deleted once closed. nil with no
+// device selected.
+func moreMenu() *qt.QMenu {
+	d, ok := selectedDevice()
+	if !ok {
+		return nil
+	}
+	m := qt.NewQMenu(deviceBar.QWidget)
+	m.SetAttribute(qt.WA_DeleteOnClose)
+	deviceMenu(m, d, func(key string) bool { return barActs[key].IsVisible() })
+	return m
+}
+
+// barActs are the device bar's actions by deviceMenu's keys.
+var barActs map[string]*qt.QAction
 
 // capAct is a device bar action the selected device's agent may not offer:
 // what it opens, a meshcentral.Cap*, or 0 for any with an agent.
