@@ -2553,7 +2553,13 @@ func openTerminal(args []string) error {
 	return errors.New("no terminal emulator found, use Copy for the ssh command")
 }
 
+// startConsole starts external clients on Windows instead, see launch_windows.go.
+var startConsole func(*exec.Cmd) error
+
 func startCommand(cmd *exec.Cmd) error {
+	if startConsole != nil {
+		return startConsole(cmd)
+	}
 	if err := cmd.Start(); err != nil {
 		return err
 	}
