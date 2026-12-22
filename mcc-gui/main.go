@@ -51,6 +51,8 @@ type activeRoute struct {
 var (
 	win       *qt.QMainWindow
 	connected bool
+	// The status bar text shown while connected, restored after a reconnect.
+	connectedStatus string
 	// What connect used, for the SSH config snippet. id changes on every
 	// connect and disconnect, so late results from an older session are
 	// dropped. loading is set until the first device list arrives.
@@ -163,6 +165,18 @@ func main() {
 		})
 	}
 	meshcentral.OnStatus = func(msg string) { logf("%s", msg) }
+	meshcentral.OnControlState = func(up bool) {
+		mainthread.Start(func() {
+			if !connected {
+				return // user already disconnected
+			}
+			if up {
+				statusLabel.SetText(connectedStatus)
+			} else {
+				statusLabel.SetText("Connection lost, reconnecting...")
+			}
+		})
+	}
 
 	win = qt.NewQMainWindow2()
 	win.SetWindowTitle("MeshCentral Client")
@@ -956,7 +970,8 @@ func connect(insecure bool) {
 			if p.SSO {
 				as = "with single sign-on"
 			}
-			statusLabel.SetText(fmt.Sprintf("Connected to %s %s (profile %s)", p.Server, as, name))
+			connectedStatus = fmt.Sprintf("Connected to %s %s (profile %s)", p.Server, as, name)
+			statusLabel.SetText(connectedStatus)
 			logf("Connected to %s %s (profile %s), loading devices", p.Server, as, name)
 			restoreRoutes()
 			loadRecent()
@@ -1017,6 +1032,7 @@ func disconnect() {
 	pendingEvents.Unlock()
 	setDevices(nil)
 	setConnected(false)
+	connectedStatus = ""
 	recent = nil
 	rebuildRecent()
 	statusLabel.SetText("Disconnected")

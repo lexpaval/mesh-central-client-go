@@ -292,6 +292,7 @@ func sleepUnlessClosing(d time.Duration) bool {
 // is permanently unreachable doesn't retry forever in silence.
 func reconnectControlSocket(cause error, dial func() (*websocket.Conn, error)) (*websocket.Conn, bool) {
 	OnStatus(fmt.Sprintf("Control connection lost: %v, reconnecting...", cause))
+	OnControlState(false)
 
 	backoff := time.Second
 	for attempt := 1; attempt <= maxControlReconnectAttempts; attempt++ {
@@ -310,6 +311,7 @@ func reconnectControlSocket(cause error, dial func() (*websocket.Conn, error)) (
 			settings.WebSocket = conn
 			settings.wsMu.Unlock()
 			OnStatus("Control connection restored")
+			OnControlState(true)
 			return conn, true
 		}
 

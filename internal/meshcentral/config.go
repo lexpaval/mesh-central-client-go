@@ -137,6 +137,11 @@ var OnConnectionLost = func(err error) {
 // to printing them; the GUI logs them.
 var OnStatus = func(msg string) { fmt.Fprintln(os.Stderr, msg) }
 
+// OnControlState is called when the control socket drops (false) and when
+// it's restored (true) after a reconnect. The GUI uses it to update the
+// status bar; the default does nothing.
+var OnControlState = func(up bool) {}
+
 // NodeEvent is a device event the server pushed. "nodeconnect" carries the
 // new Conn/Pwr state. "addnode" and "changenode" usually carry the device in
 // Device, whose Conn/Pwr are then not the live state (nodeconnect tracks it).
