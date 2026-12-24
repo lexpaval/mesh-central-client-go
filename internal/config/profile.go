@@ -18,11 +18,14 @@ type Profile struct {
 	Username string
 	Password string `json:"-"` // Don't serialize password
 	SSO      bool   // log in through the web UI's single sign-on, see GetLoginToken
+	// LoginKey is the server's URL login key (loginKey in its domain config),
+	// empty without one. It's kept in the keyring like the password.
+	LoginKey string `json:"-"`
 	// Description is a short free-form note shown next to the name.
 	Description string `json:",omitempty"`
 }
 
-// account is where p's secret of kind ("", "/2fa" or "/sso") is kept in the
+// account is where p's secret of kind ("", "/2fa", "/sso" or "/key") is kept in the
 // keyring: with the user and server it belongs to, so a profile of the same
 // name in another config file, pointing at another server, doesn't get it.
 func (p *Profile) account(kind string) string {
@@ -77,6 +80,27 @@ func (p *Profile) DeleteLoginToken() error {
 	return keyring.Delete(keyringService, p.account("/sso"))
 }
 
+// SetLoginKey stores the server's URL login key, "" removes it.
+func (p *Profile) SetLoginKey(key string) error {
+	if key != "" {
+		return keyring.Set(keyringService, p.account("/key"), key)
+	}
+	if err := keyring.Delete(keyringService, p.account("/key")); !errors.Is(err, keyring.ErrNotFound) {
+		return err
+	}
+	return nil
+}
+
+// loadSecrets fills in the password and login key from the keyring.
+func (p *Profile) loadSecrets() {
+	if pwd, err := p.GetPassword(); err == nil {
+		p.Password = pwd
+	}
+	if key, err := keyring.Get(keyringService, p.account("/key")); err == nil {
+		p.LoginKey = key
+	}
+}
+
 // keyringVersion 2 keeps secrets by profile, user and server, 1 by profile
 // name alone.
 const keyringVersion = 2
@@ -115,11 +139,8 @@ func GetProfiles() []Profile {
 	var profiles []Profile
 	viper.UnmarshalKey("profiles", &profiles)
 
-	// Load passwords from keyring
 	for i := range profiles {
-		if pwd, err := profiles[i].GetPassword(); err == nil {
-			profiles[i].Password = pwd
-		}
+		profiles[i].loadSecrets()
 	}
 
 	return profiles
@@ -130,17 +151,14 @@ func GetDefaultProfile() Profile {
 	return p
 }
 
-// GetProfile returns the profile called name, with its password.
+// GetProfile returns the profile called name, with its password and login key.
 func GetProfile(name string) (Profile, bool) {
 	var profiles []Profile
 	viper.UnmarshalKey("profiles", &profiles)
 
 	for _, p := range profiles {
 		if p.Name == name {
-			// Load password from keyring
-			if pwd, err := p.GetPassword(); err == nil {
-				p.Password = pwd
-			}
+			p.loadSecrets()
 			return p, true
 		}
 	}
@@ -170,7 +188,7 @@ func SetDefaultProfile(name string, commit bool) error {
 	return &ProfileNotFoundError{name}
 }
 
-// AddProfile saves p as a new profile, its password in the keyring.
+// AddProfile saves p as a new profile, its password and login key in the keyring.
 func AddProfile(p Profile, password string, isDefault bool) (*Profile, error) {
 	var profiles []Profile
 	viper.UnmarshalKey("profiles", &profiles)
@@ -191,6 +209,11 @@ func AddProfile(p Profile, password string, isDefault bool) (*Profile, error) {
 			return nil, err
 		}
 	}
+	if p.LoginKey != "" {
+		if err := newProfile.SetLoginKey(p.LoginKey); err != nil {
+			return nil, err
+		}
+	}
 
 	profiles = append(profiles, newProfile)
 
@@ -203,15 +226,16 @@ func AddProfile(p Profile, password string, isDefault bool) (*Profile, error) {
 		return nil, err
 	}
 
-	newProfile.Password = password // Set for return value
+	newProfile.Password, newProfile.LoginKey = password, p.LoginKey // Set for return value
 	return &newProfile, nil
 }
 
 // UpdateProfile replaces profile oldName with p. An empty password keeps the
-// stored one, also when the name, server or username change. On a rename the
-// 2FA cookie and login token move with the profile. They are dropped when the
-// server, username or SSO setting change, since they belong to that account.
-// The default profile follows a rename.
+// stored one, also when the name, server or username change. An empty login
+// key removes the stored one. On a rename the 2FA cookie and login token move
+// with the profile. They are dropped when the server, username or SSO setting
+// change, since they belong to that account. The default profile follows a
+// rename.
 func UpdateProfile(oldName string, p Profile, password string, isDefault bool) error {
 	var profiles []Profile
 	viper.UnmarshalKey("profiles", &profiles)
@@ -245,6 +269,10 @@ func UpdateProfile(oldName string, p Profile, password string, isDefault bool) e
 		old.DeletePassword()
 		old.DeleteTwoFactorCookie()
 		old.DeleteLoginToken()
+		old.SetLoginKey("")
+	}
+	if err := p.SetLoginKey(p.LoginKey); err != nil && p.LoginKey != "" {
+		return err
 	}
 
 	if isDefault || viper.GetString("default_profile") == oldName {
@@ -261,10 +289,11 @@ func RemoveProfile(name string) {
 
 	for i, p := range profiles {
 		if p.Name == name {
-			// Delete password, 2FA cookie and login token from keyring
+			// Delete password, 2FA cookie, login token and login key from keyring
 			p.DeletePassword()
 			p.DeleteTwoFactorCookie()
 			p.DeleteLoginToken()
+			p.SetLoginKey("")
 			profiles = append(profiles[:i], profiles[i+1:]...)
 			break
 		}

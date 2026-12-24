@@ -126,8 +126,9 @@ mcc agent binary -g Lab --arch list         # Single binary agent, 15 platforms
 mcc agent mobile -g Lab                     # QR code for the MeshAgent app
 mcc agent macos -g Lab --link               # Print the download link instead
 
-mcc profile add -n work -s mesh.example.com -u admin -p <password>
+mcc profile add -n work -s mesh.example.com -u admin   # Asks for the password
 mcc profile add -n sso  -s mesh.example.com --sso
+mcc profile key work                        # Set the server's URL login key, --remove
 mcc profile list | default <name> | rm <name>
 mcc config                                  # Print the config file location
 ```
@@ -163,9 +164,11 @@ Use single quotes; OpenSSH runs `ProxyCommand` through `sh -c`. Launchers that s
 
 ## Sign-in and credentials
 
-Profiles store the server URL and username in `~/.config/mcc/meshcentral-client.json`. Passwords, 2FA cookies and SSO tokens go to the OS keyring: Secret Service on Linux, Keychain on macOS, Credential Manager on Windows. The desktop app and CLI share both.
+Profiles store the server URL and username in `~/.config/mcc/meshcentral-client.json`. Passwords, 2FA cookies, SSO tokens and login keys go to the OS keyring: Secret Service on Linux, Keychain on macOS, Credential Manager on Windows. The desktop app and CLI share both.
 
 **Two-factor authentication.** `mcc` prompts for the token, or takes it with `--token`. Type `email` or `sms` at the prompt to have the server send one. After a successful login, the server's "remember this device" cookie is kept in the keyring, so later logins and reconnects skip the token until it expires (30 days by default).
+
+**URL login key.** Servers with `loginKey` in their domain settings only answer when the address ends in `?key=<key>`. Set the key in the profile: **Login key** in the app, `--login-key` with `mcc profile add`, or `mcc profile key` for an existing one. The CLI asks for the key, or reads it from a pipe, so it stays out of the shell history. A Router link from a web UI opened with the key brings it along. The Linux install command and single binary agent links contain the key, the server refuses them without it. The key is shared by everyone on the domain and, being part of the address, can end up in browser history and proxy logs, so it doesn't replace strong passwords and 2FA.
 
 **Single sign-on.** For accounts that sign in through OIDC, SAML, Azure, Google or any other web UI method, create the profile with `--sso`, or tick **Log in with single sign-on** in the app. MeshCentral completes these sign-ins only in a browser, so the client takes over the browser session through the web UI's **Launch MeshCentral Router** link and exchanges it for a 30-day login token. No password is stored.
 

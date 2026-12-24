@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -68,7 +69,7 @@ type Settings struct {
 	SMSToken              bool
 	AuthCookie            string
 	ServerID              string
-	LoginKey              string
+	LoginKey              string // the server's URL login key, see config.Profile
 	WebSocket             *websocket.Conn
 	wsMu                  sync.Mutex // gorilla allows one concurrent writer per conn
 	WebChannel            chan struct{}
@@ -121,9 +122,10 @@ func ApplyAuth(token string, emailToken bool, smsToken bool) {
 var TokenPrompt func(email2fa, sms2fa, emailSent bool) (token string, ok bool) = promptForToken
 
 // SSOPrompt is asked for a Router link (see ParseRouterLink) when an SSO
-// profile has no valid login token; ok=false aborts the login. Defaults to
-// opening the browser and reading the link from the controlling terminal.
-var SSOPrompt func(server string) (link string, ok bool) = promptForSSOLink
+// profile has no valid login token; ok=false aborts the login. web is the
+// sign-in page. Defaults to opening the browser and reading the link from the
+// controlling terminal.
+var SSOPrompt func(server string, web *url.URL) (link string, ok bool) = promptForSSOLink
 
 // OnConnectionLost is called when an authenticated session can't be kept
 // alive (reconnects exhausted, auth revoked). Defaults to exiting the process.

@@ -41,7 +41,12 @@ func CreateConfig(p Profile, password string) error {
 		return err
 	}
 
-	// Store password in keyring, SSO profiles get a login token on first login
+	// Store secrets in keyring, SSO profiles get a login token on first login
+	if p.LoginKey != "" {
+		if err := p.SetLoginKey(p.LoginKey); err != nil {
+			return err
+		}
+	}
 	if password == "" {
 		return nil
 	}

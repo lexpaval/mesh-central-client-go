@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/spf13/viper"
@@ -68,6 +69,51 @@ func TestUpdateProfile(t *testing.T) {
 
 	if err := UpdateProfile("missing", Profile{Name: "x"}, "", false); err == nil {
 		t.Error("updating a missing profile succeeded")
+	}
+}
+
+// The login key stays out of the config file, follows a rename and goes away
+// when it's cleared or the profile removed.
+func TestProfileLoginKey(t *testing.T) {
+	keyring.MockInit()
+	viper.Reset()
+	path := filepath.Join(t.TempDir(), "config.json")
+	viper.SetConfigFile(path)
+	p := Profile{Name: "a", Server: "mesh.example.com", Username: "alice", LoginKey: "abc123"}
+	if err := CreateConfig(p, "pw1"); err != nil {
+		t.Fatal(err)
+	}
+	check := func(name, want string) {
+		t.Helper()
+		if got, _ := GetProfile(name); got.LoginKey != want || got.Password != "pw1" {
+			t.Errorf("%s: login key %q, password %q, want key %q", name, got.LoginKey, got.Password, want)
+		}
+		if b, _ := os.ReadFile(path); strings.Contains(string(b), "abc123") {
+			t.Errorf("the config file has the login key:\n%s", b)
+		}
+	}
+	check("a", "abc123")
+	p.Name = "b"
+	if _, err := AddProfile(p, "pw1", false); err != nil {
+		t.Fatal(err)
+	}
+	check("b", "abc123")
+	p.Name = "c"
+	if err := UpdateProfile("b", p, "", false); err != nil {
+		t.Fatal(err)
+	}
+	check("c", "abc123")
+	p.LoginKey = ""
+	if err := UpdateProfile("c", p, "", false); err != nil {
+		t.Fatal(err)
+	}
+	check("c", "")
+	RemoveProfile("a")
+	for _, n := range []string{"a", "b", "c"} {
+		p.Name = n
+		if k, err := keyring.Get(keyringService, p.account("/key")); err == nil {
+			t.Errorf("%s left login key %q in the keyring", n, k)
+		}
 	}
 }
 

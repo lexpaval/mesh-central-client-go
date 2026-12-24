@@ -52,6 +52,7 @@ func StartSocket() error { return StartSocketAs(config.GetDefaultProfile()) }
 // after drops.
 func StartSocketAs(p config.Profile) error {
 	settings.profile = p
+	settings.LoginKey = p.LoginKey
 
 	// SSO profiles log in with a stored login token. Without one (first login,
 	// expired, revoked) the user signs in in the browser and hands over the
@@ -102,11 +103,15 @@ func StartSocketAs(p config.Profile) error {
 		}
 
 		headers := http.Header{}
+		query := url.Values{}
+		if settings.LoginKey != "" {
+			query.Set("key", settings.LoginKey)
+		}
 		if settings.ServerID == "" {
 			if settings.AuthCookie != "" {
-				options.RawQuery = "auth=" + url.QueryEscape(settings.AuthCookie)
+				query.Set("auth", settings.AuthCookie)
 				if xtoken != "" {
-					options.RawQuery += "&token=" + url.QueryEscape(xtoken)
+					query.Set("token", xtoken)
 				}
 			} else {
 				auth := base64.StdEncoding.EncodeToString([]byte(settings.Username)) + "," +
@@ -119,6 +124,7 @@ func StartSocketAs(p config.Profile) error {
 		} else {
 			headers.Add("x-meshauth", "*")
 		}
+		options.RawQuery = query.Encode()
 
 		dialer := websocket.Dialer{
 			HandshakeTimeout: 10 * time.Second,
@@ -162,6 +168,11 @@ func StartSocketAs(p config.Profile) error {
 
 		select {
 		case <-settings.WebChannel:
+			if settings.LoginKey != p.LoginKey { // a Router link brought it
+				if err := settings.profile.SetLoginKey(settings.LoginKey); err != nil {
+					OnStatus(fmt.Sprintf("Unable to store the login key: %v", err))
+				}
+			}
 			// A token typed this session is single use, trade it for a 2FA
 			// cookie so reconnects and later logins don't prompt again. An SSO
 			// session's auth cookie is likewise traded for a login token.
@@ -430,7 +441,8 @@ func closeError(command map[string]interface{}) authError {
 		case "badargs":
 			return authError{code: "badargs", message: "invalid protocol arguments"}
 		case "nokey":
-			return authError{code: "nokey", message: "the server requires a login key in its URL (loginKey), which this client doesn't support"}
+			return authError{code: "nokey", message: "the server requires a login key (loginKey) and the profile's is missing or wrong: " +
+				"set it in the app's Edit profile dialog or with mcc profile key"}
 		}
 		return authError{code: "badcredentials", message: "invalid username/password"}
 	case "notools":
@@ -607,15 +619,29 @@ func promptForToken(email2fa, sms2fa, emailSent bool) (string, bool) {
 	}
 }
 
-// ParseRouterLink returns the server (host and domain path, as in a profile)
-// and auth cookie of the link behind the web UI's "Launch MeshCentral Router"
-// button: mcrouter://host[:port]/[domain/]control.ashx?c=<cookie>&t=<tls hash>.
-func ParseRouterLink(link string) (server, cookie string, err error) {
+// ParseRouterLink returns the server (host and domain path, as in a profile),
+// auth cookie and login key ("" without one) of the link behind the web UI's
+// "Launch MeshCentral Router" button:
+// mcrouter://host[:port]/[domain/]control.ashx?c=<cookie>&t=<tls hash>[&key=<login key>].
+func ParseRouterLink(link string) (server, cookie, key string, err error) {
 	u, err := url.Parse(strings.TrimSpace(link))
 	if err != nil || u.Scheme != "mcrouter" || u.Host == "" || u.Query().Get("c") == "" {
-		return "", "", errors.New("not a MeshCentral Router link (mcrouter://...)")
+		return "", "", "", errors.New("not a MeshCentral Router link (mcrouter://...)")
 	}
-	return u.Host + strings.TrimSuffix(strings.TrimSuffix(u.Path, "control.ashx"), "/"), u.Query().Get("c"), nil
+	return u.Host + strings.TrimSuffix(strings.TrimSuffix(u.Path, "control.ashx"), "/"), u.Query().Get("c"), u.Query().Get("key"), nil
+}
+
+// webURL is the web UI's address on server, with the login key if there's one.
+func webURL(server, key string) *url.URL {
+	host, path, _ := strings.Cut(strings.TrimSuffix(server, "/"), "/")
+	u := &url.URL{Scheme: "https", Host: host, Path: "/"}
+	if path != "" {
+		u.Path += path + "/"
+	}
+	if key != "" {
+		u.RawQuery = url.Values{"key": {key}}.Encode()
+	}
+	return u
 }
 
 // SameServer reports whether two profile server strings name the same host,
@@ -630,11 +656,11 @@ func SameServer(a, b string) bool {
 }
 
 func promptSSO(server string) error {
-	link, ok := SSOPrompt(server)
+	link, ok := SSOPrompt(server, webURL(server, settings.LoginKey))
 	if !ok {
 		return errors.New("single sign-on cancelled")
 	}
-	linkServer, cookie, err := ParseRouterLink(link)
+	linkServer, cookie, key, err := ParseRouterLink(link)
 	if err != nil {
 		return err
 	}
@@ -642,26 +668,33 @@ func promptSSO(server string) error {
 		return fmt.Errorf("the Router link is for %s, the profile's server is %s", linkServer, server)
 	}
 	settings.AuthCookie = cookie
+	// Stored by StartSocketAs once the server takes it, any web page can open
+	// a Router link with a wrong one.
+	if key != "" {
+		settings.LoginKey = key
+	}
 	return nil
 }
 
 // promptForSSOLink opens the server's web UI in the browser and reads the
 // Router link the user copies from it.
-func promptForSSOLink(server string) (string, bool) {
-	web := "https://" + server + "/"
+func promptForSSOLink(server string, web *url.URL) (string, bool) {
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "darwin":
-		cmd = exec.Command("open", web)
+		cmd = exec.Command("open", web.String())
 	case "windows":
-		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", web)
+		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", web.String())
 	default:
-		cmd = exec.Command("xdg-open", web)
+		cmd = exec.Command("xdg-open", web.String())
 	}
 	cmd.Start()
 
 	pterm.Info.Printfln("Single sign-on: sign in at %s (opened in your browser), click Router "+
-		"on the devices page and copy the link of the Launch MeshCentral Router button.", web)
+		"on the devices page and copy the link of the Launch MeshCentral Router button.", webURL(server, ""))
+	if web.RawQuery != "" { // not printed, it would stay in scrollback
+		pterm.Info.Println("Opening that address yourself? Add ?key= and the profile's login key.")
+	}
 	console, err := openConsole()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Single sign-on needs a console (%v).\n", err)

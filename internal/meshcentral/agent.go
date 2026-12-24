@@ -130,6 +130,7 @@ type AgentInstall struct {
 	info  serverInfo
 	fetch string // https://server/[domain/] as the profile reaches it
 	link  string // https://name[:port]/[domain/] as the web UI shows it
+	key   string // the server's URL login key, "" without one
 }
 
 // NewAgentInstall is g's installs on the server signed in to.
@@ -137,7 +138,9 @@ func NewAgentInstall(g Group) AgentInstall {
 	settings.deviceMu.Lock()
 	info := settings.serverInfo
 	settings.deviceMu.Unlock()
-	return newAgentInstall(g, info, settings.ServerURL)
+	a := newAgentInstall(g, info, settings.ServerURL)
+	a.key = settings.LoginKey
+	return a
 }
 
 func newAgentInstall(g Group, info serverInfo, serverURL string) AgentInstall {
@@ -174,6 +177,15 @@ func (a AgentInstall) meshID() string {
 
 func (a AgentInstall) file(name, path string) AgentFile {
 	return AgentFile{Name: name, Path: path + "&meshid=" + url.QueryEscape(a.meshID())}
+}
+
+// keyed adds the login key to path. Only the install script and the single
+// binary agent need it, links to the others go out without the secret.
+func (a AgentInstall) keyed(path string) string {
+	if a.key == "" {
+		return path
+	}
+	return path + "&key=" + url.QueryEscape(a.key)
 }
 
 // Windows is the Windows agents, installing as flags says.
@@ -230,8 +242,8 @@ var BinaryPlatforms = []BinaryPlatform{
 // Binary is the single binary agent for p, the group's settings built in,
 // installing as flags says.
 func (a AgentInstall) Binary(p BinaryPlatform, flags int) AgentFile {
-	return AgentFile{Name: p.Name + " (meshagent)", Path: "meshagents?id=" + url.QueryEscape(a.meshID()) +
-		"&installflags=" + strconv.Itoa(flags) + "&meshinstall=" + strconv.Itoa(p.ID)}
+	return AgentFile{Name: p.Name + " (meshagent)", Path: a.keyed("meshagents?id=" + url.QueryEscape(a.meshID()) +
+		"&installflags=" + strconv.Itoa(flags) + "&meshinstall=" + strconv.Itoa(p.ID))}
 }
 
 // BinaryCommand downloads the single binary agent f on the device.
@@ -280,7 +292,7 @@ func (a AgentInstall) Link(f AgentFile) string { return a.link + f.Path }
 // LinuxCommand is the command that installs, or removes, the agent on
 // Linux and BSD, as root.
 func (a AgentInstall) LinuxCommand(uninstall bool) string {
-	script := a.link + "meshagents?script=1"
+	script := a.link + a.keyed("meshagents?script=1")
 	server := strings.TrimSuffix(a.link, "/")
 	wget := func(proxy bool) string {
 		s := `wget "` + script + `"`
@@ -303,12 +315,22 @@ func (a AgentInstall) LinuxCommand(uninstall bool) string {
 	return fetch + " && chmod 755 ./meshinstall.sh && sudo -E ./meshinstall.sh " + args + " || ./meshinstall.sh " + args
 }
 
+// withoutURL drops the URL net/http and net/url put in their errors, it may
+// hold the login key.
+func withoutURL(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return ue.Err
+	}
+	return err
+}
+
 // OpenAgentFile starts downloading f. Name is the file name the server
 // gives it, size -1 when unknown. The caller closes body.
 func (a AgentInstall) OpenAgentFile(ctx context.Context, f AgentFile) (body io.ReadCloser, name string, size int64, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.fetch+f.Path, nil)
 	if err != nil {
-		return nil, "", 0, err
+		return nil, "", 0, withoutURL(err)
 	}
 	client := &http.Client{Transport: &http.Transport{
 		Proxy:                 http.ProxyFromEnvironment,
@@ -317,7 +339,7 @@ func (a AgentInstall) OpenAgentFile(ctx context.Context, f AgentFile) (body io.R
 	}}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, "", 0, err
+		return nil, "", 0, withoutURL(err)
 	}
 	switch {
 	case resp.StatusCode == http.StatusUnauthorized:

@@ -2397,6 +2397,8 @@ func showProfileDialog(firstRun bool, edit *config.Profile) {
 		f.fl.SetRowVisible2(username.QWidget, !on)
 		f.fl.SetRowVisible2(password.QWidget, !on)
 	})
+	loginKey := f.entry("Login key", "", "only if the web UI's address needs ?key=", nil)
+	loginKey.SetEchoMode(qt.QLineEdit__Password)
 	makeDefault := qt.NewQCheckBox3("Use as default profile")
 	if !firstRun {
 		f.add("", makeDefault.QWidget)
@@ -2407,6 +2409,7 @@ func showProfileDialog(firstRun bool, edit *config.Profile) {
 		server.SetText(edit.Server)
 		username.SetText(edit.Username)
 		password.SetPlaceholderText("unchanged")
+		loginKey.SetText(edit.LoginKey)
 		sso.SetChecked(edit.SSO)
 		makeDefault.SetChecked(config.GetDefaultProfileName() == edit.Name)
 	}
@@ -2417,7 +2420,7 @@ func showProfileDialog(firstRun bool, edit *config.Profile) {
 			password.SetText("")
 		}
 		p := config.Profile{Name: name.Text(), Server: server.Text(), Username: username.Text(), SSO: sso.IsChecked(),
-			Description: strings.TrimSpace(description.Text())}
+			LoginKey: strings.TrimSpace(loginKey.Text()), Description: strings.TrimSpace(description.Text())}
 		if firstRun {
 			if err = config.CreateConfig(p, password.Text()); err == nil {
 				err = config.LoadConfig()

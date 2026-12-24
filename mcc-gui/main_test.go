@@ -496,6 +496,43 @@ func TestProfileSelection(t *testing.T) {
 	}
 }
 
+// Edit profile shows the login key, masked, and saves or removes it.
+func TestProfileLoginKey(t *testing.T) {
+	keyring.MockInit()
+	viper.SetConfigFile(filepath.Join(t.TempDir(), "config.json"))
+	t.Cleanup(viper.Reset)
+	if err := config.CreateConfig(config.Profile{Name: "work", Server: "mesh.example.com", Username: "alice", LoginKey: "old1"}, "pw1"); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ shown, typed string }{{"old1", " abc123 "}, {"abc123", ""}} {
+		ui(t, func() {
+			refreshProfiles()
+			p, _ := config.GetProfile("work")
+			showProfileDialog(false, &p)
+			for _, w := range qt.QApplication_TopLevelWidgets() {
+				if !w.IsVisible() || w.WindowTitle() != "Edit profile" {
+					continue
+				}
+				var edits []*qt.QLineEdit
+				for _, o := range w.Children() {
+					if o.Inherits("QLineEdit") {
+						edits = append(edits, qt.UnsafeNewQLineEdit(o.UnsafePointer()))
+					}
+				}
+				key := edits[len(edits)-1]
+				if key.Text() != c.shown || key.EchoMode() != qt.QLineEdit__Password {
+					t.Errorf("login key field shows %q in echo mode %d, want %q masked", key.Text(), key.EchoMode(), c.shown)
+				}
+				key.SetText(c.typed)
+				qt.UnsafeNewQDialog(w.UnsafePointer()).Accept()
+			}
+		})
+		if p, _ := config.GetProfile("work"); p.LoginKey != strings.TrimSpace(c.typed) || p.Password != "pw1" {
+			t.Errorf("saved login key %q, password %q, want %q and the password kept", p.LoginKey, p.Password, strings.TrimSpace(c.typed))
+		}
+	}
+}
+
 func TestPrefsPersist(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sub", "prefs.json")
 	loadPrefs(path)

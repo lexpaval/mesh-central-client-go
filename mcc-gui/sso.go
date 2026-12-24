@@ -92,7 +92,7 @@ func listenLinks() {
 // the SSO dialog, or connects the SSO profile for its server, offering to add
 // one if there's none.
 func handleRouterLink(link string) {
-	server, _, err := meshcentral.ParseRouterLink(link)
+	server, _, key, err := meshcentral.ParseRouterLink(link)
 	if err != nil {
 		showError(err)
 		return
@@ -127,14 +127,14 @@ func handleRouterLink(link string) {
 		var err error
 		if _, statErr := os.Stat(config.DefaultConfigPath); errors.Is(statErr, os.ErrNotExist) {
 			name = "default"
-			if err = config.CreateConfig(config.Profile{Server: server, SSO: true}, ""); err == nil {
+			if err = config.CreateConfig(config.Profile{Server: server, SSO: true, LoginKey: key}, ""); err == nil {
 				err = config.LoadConfig()
 			}
 		} else {
 			for i := 2; profileSel.FindText(name) >= 0; i++ {
 				name = fmt.Sprintf("%s (%d)", server, i)
 			}
-			_, err = config.AddProfile(config.Profile{Name: name, Server: server, SSO: true}, "", false)
+			_, err = config.AddProfile(config.Profile{Name: name, Server: server, SSO: true, LoginKey: key}, "", false)
 		}
 		if err != nil {
 			showError(err)
@@ -146,7 +146,7 @@ func handleRouterLink(link string) {
 
 // promptSSO runs on the StartSocket goroutine and blocks it until the dialog
 // gets a Router link, pasted or opened from the browser.
-func promptSSO(server string) (string, bool) {
+func promptSSO(server string, web *url.URL) (string, bool) {
 	type answer struct {
 		link string
 		ok   bool
@@ -163,10 +163,6 @@ func promptSSO(server string) (string, bool) {
 			reply(answer{pendingLink, true})
 			pendingLink = ""
 			return
-		}
-		web := &url.URL{Scheme: "https", Host: server, Path: "/"}
-		if host, path, ok := strings.Cut(server, "/"); ok {
-			web.Host, web.Path = host, "/"+path+"/"
 		}
 		d := qt.NewQDialog(parent())
 		d.SetWindowTitle("Single sign-on")
@@ -214,7 +210,7 @@ func promptSSO(server string) (string, bool) {
 		box.OnRejected(d.Reject)
 		v.AddWidget(box.QWidget)
 		entry.OnTextChanged(func(s string) {
-			_, _, err := meshcentral.ParseRouterLink(s)
+			_, _, _, err := meshcentral.ParseRouterLink(s)
 			ok.SetEnabled(err == nil)
 			errLbl.SetVisible(err != nil && s != "")
 			if err != nil {

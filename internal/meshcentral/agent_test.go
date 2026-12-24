@@ -92,6 +92,14 @@ func TestAgentInstallFiles(t *testing.T) {
 		t.Errorf("binary command %s", got)
 	}
 	a.info.features = 0
+	a.key = "abc123"
+	if got := a.Binary(BinaryPlatforms[3], InstallInteractive).Path; got != bin.Path+"&key=abc123" {
+		t.Errorf("binary path with a login key %q", got)
+	}
+	if got := a.LinuxCommand(false); strings.Count(got, `meshagents?script=1&key=abc123"`) != 2 {
+		t.Errorf("install command with a login key %s", got)
+	}
+	// The server gives the APK without the key, so its link doesn't hand it out.
 	if got := a.Link(a.APK()); got != "https://mesh.example.com/meshagents?id=14&meshid=ab%24cd%40ef" {
 		t.Errorf("link %q", got)
 	}
@@ -143,6 +151,18 @@ func TestOpenAgentFile(t *testing.T) {
 	}
 	if _, _, _, err := a.OpenAgentFile(context.Background(), a.Windows(InstallBoth)[1]); err == nil {
 		t.Error("missing agent downloaded")
+	}
+
+	// Errors end up in logs and bug reports, without the login key.
+	server.Close()
+	a.key = "abc123"
+	f := a.Binary(BinaryPlatforms[0], InstallBoth)
+	if _, _, _, err := a.OpenAgentFile(context.Background(), f); err == nil || strings.Contains(err.Error(), a.key) {
+		t.Errorf("unreachable server: %v", err)
+	}
+	a.fetch = "https://bad host/"
+	if _, _, _, err := a.OpenAgentFile(context.Background(), f); err == nil || strings.Contains(err.Error(), a.key) {
+		t.Errorf("bad address: %v", err)
 	}
 }
 

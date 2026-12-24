@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/lexpaval/mesh-central-client-go/internal/config"
+	"github.com/spf13/viper"
 	"github.com/zalando/go-keyring"
 )
 
@@ -246,6 +248,10 @@ func TestSSOLogin(t *testing.T) {
 			return
 		}
 		defer ws.Close()
+		if r.URL.Query().Get("key") != "abc123" {
+			ws.WriteMessage(websocket.TextMessage, []byte(`{"action":"close","cause":"noauth","msg":"nokey"}`))
+			return
+		}
 		mu.Lock()
 		login := r.URL.Query().Get("auth")
 		if login == "" {
@@ -272,13 +278,20 @@ func TestSSOLogin(t *testing.T) {
 	defer server.Close()
 	host := strings.TrimPrefix(server.URL, "https://")
 	prompts := 0
-	SSOPrompt = func(s string) (string, bool) {
+	SSOPrompt = func(s string, web *url.URL) (string, bool) {
 		prompts++
-		return "mcrouter://" + strings.ToUpper(s) + "/control.ashx?c=c%241%40%3D&t=hash&l=en", true
+		if want := map[int]string{1: "/", 2: "/?key=abc123"}[prompts]; web.String() != "https://"+s+want {
+			t.Errorf("sign-in page %d is %s, want %s", prompts, web, want)
+		}
+		return "mcrouter://" + strings.ToUpper(s) + "/control.ashx?c=c%241%40%3D&t=hash&l=en&key=abc123", true
 	}
-	p := config.Profile{Name: "sso", Server: host, SSO: true}
+	viper.Reset()
+	defer viper.Reset()
+	viper.Set("profiles", []config.Profile{{Name: "sso", Server: host, SSO: true}})
+	var p config.Profile
 	login := func() {
 		t.Helper()
+		p, _ = config.GetProfile("sso") // with the login key the link brought
 		if err := StartSocketAs(p); err != nil {
 			t.Fatal(err)
 		}
@@ -308,7 +321,19 @@ func TestSSOLogin(t *testing.T) {
 		t.Errorf("logins %q, want link, token, revoked token, link", logins)
 	}
 
-	SSOPrompt = func(string) (string, bool) { return "mcrouter://other.example.com/control.ashx?c=x", true }
+	// A link with a wrong key fails its login and leaves the stored key alone.
+	SSOPrompt = func(s string, _ *url.URL) (string, bool) {
+		return "mcrouter://" + s + "/control.ashx?c=c%241%40%3D&key=wrong", true
+	}
+	p.DeleteLoginToken()
+	if err := StartSocketAs(p); err == nil || !strings.Contains(err.Error(), "loginKey") {
+		t.Errorf("link with a wrong login key: %v", err)
+	}
+	if got, _ := config.GetProfile("sso"); got.LoginKey != "abc123" {
+		t.Errorf("a refused link changed the stored login key to %q", got.LoginKey)
+	}
+
+	SSOPrompt = func(string, *url.URL) (string, bool) { return "mcrouter://other.example.com/control.ashx?c=x", true }
 	p.DeleteLoginToken()
 	if err := StartSocketAs(p); err == nil || !strings.Contains(err.Error(), "other.example.com") {
 		t.Errorf("link for another server: %v", err)
@@ -316,16 +341,20 @@ func TestSSOLogin(t *testing.T) {
 }
 
 func TestParseRouterLink(t *testing.T) {
-	for _, tc := range []struct{ link, server, cookie string }{
-		{"mcrouter://mesh.example.com/control.ashx?c=abc$@=&t=h&l=en", "mesh.example.com", "abc$@="},
-		{" mcrouter://mesh.example.com:8443/tenant/control.ashx?c=x&t=h\n", "mesh.example.com:8443/tenant", "x"},
-		{"https://mesh.example.com/control.ashx?c=x", "", ""},
-		{"mcrouter://mesh.example.com/control.ashx?t=h", "", ""},
+	for _, tc := range []struct{ link, server, cookie, key string }{
+		{"mcrouter://mesh.example.com/control.ashx?c=abc$@=&t=h&l=en", "mesh.example.com", "abc$@=", ""},
+		{"mcrouter://mesh.example.com/control.ashx?c=x&t=h&l=en&key=abc123", "mesh.example.com", "x", "abc123"},
+		{" mcrouter://mesh.example.com:8443/tenant/control.ashx?c=x&t=h\n", "mesh.example.com:8443/tenant", "x", ""},
+		{"https://mesh.example.com/control.ashx?c=x", "", "", ""},
+		{"mcrouter://mesh.example.com/control.ashx?t=h", "", "", ""},
 	} {
-		server, cookie, err := ParseRouterLink(tc.link)
-		if server != tc.server || cookie != tc.cookie || (err != nil) != (tc.server == "") {
-			t.Errorf("ParseRouterLink(%q) = %q, %q, %v", tc.link, server, cookie, err)
+		server, cookie, key, err := ParseRouterLink(tc.link)
+		if server != tc.server || cookie != tc.cookie || key != tc.key || (err != nil) != (tc.server == "") {
+			t.Errorf("ParseRouterLink(%q) = %q, %q, %q, %v", tc.link, server, cookie, key, err)
 		}
+	}
+	if u := webURL("mesh.example.com:8443/tenant", "abc123").String(); u != "https://mesh.example.com:8443/tenant/?key=abc123" {
+		t.Errorf("webURL = %s", u)
 	}
 	if !SameServer("Mesh.example.com:443/", "mesh.example.com") || SameServer("mesh.example.com/a", "mesh.example.com") {
 		t.Error("SameServer")
