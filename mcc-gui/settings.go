@@ -308,6 +308,7 @@ type settingsPage struct {
 	remove  *qt.QPushButton
 
 	connectOnStart *qt.QCheckBox
+	links, cli     *systemRow // nil where there's nothing to set up
 }
 
 var settingsTab *settingsPage
@@ -319,6 +320,8 @@ func openSettings() {
 		settingsTab = &settingsPage{}
 		settingsTab.build()
 		tabs.AddTab2(settingsTab.w, icon("gear"), "Settings")
+	} else {
+		settingsTab.refreshSystem()
 	}
 	tabs.SetCurrentWidget(settingsTab.w)
 }
@@ -405,6 +408,17 @@ func (sp *settingsPage) build() {
 	connectStart.OnToggled(func(on bool) { setPref("connectOnStart", map[bool]string{true: "1", false: ""}[on]) })
 	section("Startup").AddRowWithWidget(connectStart.QWidget)
 	sp.connectOnStart = connectStart
+
+	sp.links, sp.cli = sp.linksRow(), sp.cliRow()
+	if sp.links != nil || sp.cli != nil {
+		system := section("System integration")
+		if sp.links != nil {
+			system.AddRow3("Links from the web UI", sp.links.w)
+		}
+		if sp.cli != nil {
+			system.AddRow3(cliTitle, sp.cli.w)
+		}
+	}
 
 	box := qt.NewQGroupBox3("Route presets")
 	bl := qt.NewQVBoxLayout(box.QWidget)

@@ -10,7 +10,7 @@ esac
 id=com.github.lexpaval.mcc-gui
 qt=/opt/qt/$arch
 install -Dm755 "$bin" "$app/usr/bin/mcc-gui"
-# Static, the About dialog copies it to ~/.local/bin.
+# Static, Settings copies it to ~/.local/bin.
 install -Dm755 "$cli" "$app/usr/bin/mcc"
 install -Dm644 mcc-gui/Icon.png "$app/$id.png"
 install -Dm644 LICENSE "$app/usr/share/doc/mcc-gui/copyright"

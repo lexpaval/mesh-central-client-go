@@ -8,13 +8,10 @@ import (
 	"net"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 
-	"github.com/adrg/xdg"
 	qt "github.com/mappu/miqt/qt6"
 	"github.com/mappu/miqt/qt6/mainthread"
 
@@ -220,6 +217,7 @@ func promptSSO(server string, web *url.URL) (string, bool) {
 		d := qt.NewQDialog(parent())
 		d.SetWindowTitle("Single sign-on")
 		d.SetAttribute(qt.WA_DeleteOnClose)
+		open := true
 		v := qt.NewQVBoxLayout(d.QWidget)
 		msg := qt.NewQLabel3("Sign in to " + server + " in your browser, click Router on the devices page, then " +
 			"Launch MeshCentral Router. If this app doesn't open by itself, copy that button's link and paste it here.")
@@ -240,18 +238,21 @@ func promptSSO(server string, web *url.URL) (string, bool) {
 			}
 		})
 		v.AddWidget(openBtn.QWidget)
-		if runtime.GOOS != "darwin" { // the bundle's Info.plist registers it
+		if linksSupported() && !routerLinkHandler().here { // see system.go
 			regBtn := qt.NewQPushButton3("Open Router links with this app")
 			regBtn.SetAutoDefault(false)
-			regBtn.SetToolTip("Lets the browser hand the sign-in over in one click. Replaces MeshCentral Router as the handler of mcrouter:// links.")
+			regBtn.SetToolTip(linksTip)
 			regBtn.OnClicked(func() {
-				if err := registerLinkHandler(); err != nil {
-					showError(err)
-					return
-				}
 				regBtn.SetEnabled(false)
-				regBtn.SetText("Router links open with this app")
-				logf("Registered for mcrouter:// links")
+				takeRouterLinks(func(ok bool) {
+					switch {
+					case !open:
+					case ok:
+						regBtn.SetText("Router links open with this app")
+					default:
+						regBtn.SetEnabled(true)
+					}
+				})
 			})
 			v.AddWidget(regBtn.QWidget)
 		}
@@ -277,7 +278,7 @@ func promptSSO(server string, web *url.URL) (string, bool) {
 			}
 		}
 		d.OnFinished(func(r int) {
-			ssoDialogLink = nil
+			ssoDialogLink, open = nil, false
 			reply(answer{strings.TrimSpace(entry.Text()), r == int(qt.QDialog__Accepted)})
 		})
 		d.Resize(520, d.SizeHint().Height())
@@ -289,49 +290,4 @@ func promptSSO(server string, web *url.URL) (string, bool) {
 	})
 	a := <-ch
 	return a.link, a.ok
-}
-
-// registerLinkHandler makes this executable the handler of mcrouter:// links
-// for the current user, the way MeshCentral Router's install button does.
-func registerLinkHandler() error {
-	exe := os.Getenv("APPIMAGE") // the AppImage itself, not its temporary mount
-	if exe == "" {
-		var err error
-		if exe, err = os.Executable(); err != nil {
-			return err
-		}
-	}
-	switch runtime.GOOS {
-	case "windows":
-		key := `HKCU\Software\Classes\mcrouter`
-		for _, args := range [][]string{
-			{key, "/ve", "/d", "URL:MeshCentral Router"},
-			{key, "/v", "URL Protocol", "/d", ""},
-			{key + `\shell\open\command`, "/ve", "/d", `"` + exe + `" "%1"`},
-		} {
-			if out, err := exec.Command("reg", append(append([]string{"add"}, args...), "/f")...).CombinedOutput(); err != nil {
-				return fmt.Errorf("reg add %s: %v %s", args[0], err, out)
-			}
-		}
-		return nil
-	default:
-		dir := filepath.Join(xdg.DataHome, "applications")
-		name := appID + "-mcrouter.desktop"
-		// Exec quoting, then the string escape applied on top of it, and %
-		// doubled so it isn't a field code.
-		quoted := `"` + strings.NewReplacer(`\`, `\\\\`, `"`, `\\"`, "`", "\\\\`", `$`, `\\$`, `%`, `%%`).Replace(exe) + `"`
-		entry := "[Desktop Entry]\nType=Application\nName=MeshCentral Client\nIcon=" + appID +
-			"\nExec=" + quoted + " %u\nNoDisplay=true\nMimeType=x-scheme-handler/mcrouter;\n"
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return err
-		}
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(entry), 0o644); err != nil {
-			return err
-		}
-		exec.Command("update-desktop-database", dir).Run()
-		if out, err := exec.Command("xdg-mime", "default", name, "x-scheme-handler/mcrouter").CombinedOutput(); err != nil {
-			return fmt.Errorf("xdg-mime: %v %s", err, out)
-		}
-		return nil
-	}
 }

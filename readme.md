@@ -156,7 +156,7 @@ remoteport
 
 ### Device links
 
-The web UI links a device's ports to MeshCentral Router with `mcrouter://` links. Once the desktop app is registered for them (see [Sign-in](#sign-in-and-credentials)), it opens them instead, with any profile for that server. Routes opened by a link aren't reopened at the next connect. A link uses your login to the server, so the app asks before opening something new; it doesn't ask again for what's in Recent, or for the links an administrator set up.
+The web UI links a device's ports to MeshCentral Router with `mcrouter://` links. Once the desktop app is registered for them (**Settings**, **System integration**, **Open with this app**), it opens them instead, with any profile for that server. Routes opened by a link aren't reopened at the next connect. A link uses your login to the server, so the app asks before opening something new; it doesn't ask again for what's in Recent, or for the links an administrator set up.
 
 An administrator can add links in the domain settings of the server's `config.json`, for all devices or by tag, device group or device:
 
@@ -206,7 +206,7 @@ Profiles store the server URL and username in `~/.config/mcc/meshcentral-client.
 
 1. Sign in to the web UI, click **Router** below the device list.
 2. Copy the **Launch MeshCentral Router** link (`mcrouter://...`) and paste it at the CLI prompt or into the app's dialog. The link is valid for an hour, from the same IP address only.
-3. In the desktop app, **Open Router links with this app** registers `mcrouter://` once, so later sign-ins take a single click. The Windows installer, the macOS app and integrated AppImages register it themselves.
+3. In the desktop app, **Open Router links with this app** registers `mcrouter://` once, so later sign-ins take a single click. The same is in **Settings**, **System integration**, which also undoes it on Linux and Windows. The Windows installer, the macOS app and integrated AppImages register it themselves; on macOS the button takes the links over when another app has them. After moving a portable copy (the Windows `.zip` or an AppImage run on its own), register it again.
 
 On Linux, the web UI hides the Router button. Open the browser's developer console on the MeshCentral page and run `p10showMeshRouterDialog()` to get the same dialog.
 
@@ -217,10 +217,10 @@ The button is also hidden for accounts with the **No Tools (MeshCmd/Router)** ri
 Packages for each release are on the [Releases](https://github.com/lexpaval/mesh-central-client-go/releases) page, along with the standalone `mcc` CLI for each platform.
 
 - **Linux:** `.AppImage` for amd64 and arm64, glibc 2.39+ (Ubuntu 24.04, Debian 13 or newer). `chmod +x` and run. Updates through Gear Lever or AppImageUpdate.
-- **Windows:** per-user `.msi`, no admin rights required, adds `mcc` to `PATH`. A portable `.zip` is also available.
+- **Windows:** per-user `.msi`, no admin rights required, adds `mcc` to `PATH`. A portable `.zip` with the app and `mcc` is also available.
 - **macOS 15+:** `.dmg`. The app is not notarized; on first launch, allow it under **System Settings**, **Privacy & Security**, **Open Anyway**.
 
-The Linux and macOS packages carry the CLI too: **About**, **Install mcc command** puts it on `PATH`.
+Every package carries the `mcc` CLI. The Windows installer puts it in `PATH`; elsewhere, use **Settings**, **System integration**, **Install mcc in PATH**.
 
 ### Build
 

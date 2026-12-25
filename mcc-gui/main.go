@@ -4,9 +4,7 @@
 package main
 
 import (
-	"bytes"
 	"cmp"
-	"debug/buildinfo"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -2267,126 +2265,6 @@ func showAbout() {
 	// icons on dialog buttons.
 	box.Button(qt.QDialogButtonBox__Close).SetIcon(icon("xmark"))
 	box.OnRejected(d.Reject)
-	// The macOS bundle and the AppImage carry the mcc CLI, put on PATH here:
-	// on macOS a link in /usr/local/bin to the app in Applications, after an
-	// admin prompt; on Linux a copy in ~/.local/bin, since the AppImage is
-	// only mounted while it runs. One from another version or copy of the
-	// app is offered as an update. Remove takes it out again before the app
-	// goes to the Trash.
-	exe, _ := os.Executable()
-	cli := filepath.Join(filepath.Dir(exe), "mcc")
-	home, _ := os.UserHomeDir()
-	dest := map[string]string{"darwin": "/usr/local/bin/mcc", "linux": filepath.Join(home, ".local", "bin", "mcc")}[runtime.GOOS]
-	if _, err := os.Stat(cli); err == nil && dest != "" {
-		btn := box.AddButton2("", qt.QDialogButtonBox__ActionRole)
-		// "remove" when dest is this app's mcc, "update" when it's another
-		// version or copy of it, "install" otherwise.
-		state := func() string {
-			if runtime.GOOS == "darwin" {
-				t, _ := os.Readlink(dest)
-				if t == cli {
-					return "remove"
-				}
-				if strings.HasSuffix(t, ".app/Contents/MacOS/mcc") { // possibly moved since
-					return "update"
-				}
-			} else if a, err := os.ReadFile(dest); err == nil {
-				if b, _ := os.ReadFile(cli); bytes.Equal(a, b) {
-					return "remove"
-				}
-			}
-			// Go's build info names the module, without running the file.
-			if bi, err := buildinfo.ReadFile(dest); err == nil && bi.Main.Path == "github.com/lexpaval/mesh-central-client-go" {
-				return "update"
-			}
-			return "install"
-		}
-		label := func() {
-			st := state()
-			btn.SetText(map[string]string{"install": "Install", "update": "Update", "remove": "Remove"}[st] + " mcc command")
-			btn.SetIcon(icon(map[string]string{"install": "download", "update": "rotate", "remove": "trash-can"}[st]))
-		}
-		label()
-		open := true // the password prompt can outlive the dialog
-		d.OnFinished(func(int) { open = false })
-		btn.OnClicked(func() {
-			// A link into a quarantined copy run from its random path, or into
-			// the mounted disk image, breaks once that goes away.
-			if runtime.GOOS == "darwin" && (strings.Contains(cli, "/AppTranslocation/") || strings.HasPrefix(cli, "/Volumes/")) {
-				showInfo("mcc command", "Move MeshCentral Client to the Applications folder and open it from there first.")
-				return
-			}
-			st := state()
-			done := map[string]string{"install": "Installed", "update": "Updated", "remove": "Removed"}[st] + " the mcc command."
-			if st != "remove" {
-				done += " Open a new terminal to use it."
-				if dir := filepath.Dir(dest); !slices.Contains(filepath.SplitList(os.Getenv("PATH")), dir) {
-					done += " " + dir + " isn't on your PATH yet, add it in your shell's profile."
-				}
-			}
-			var do func() error
-			if runtime.GOOS == "darwin" {
-				q := func(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
-				sh := "mkdir -p /usr/local/bin && ln -sf " + q(cli) + " " + dest
-				if st == "remove" {
-					sh = "rm -f " + dest
-				}
-				script := `do shell script "` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(sh) + `" with administrator privileges`
-				do = func() error {
-					out, err := exec.Command("osascript", "-e", script).CombinedOutput()
-					if bytes.Contains(out, []byte("-128")) { // the password prompt was cancelled
-						return nil
-					}
-					if err != nil {
-						return fmt.Errorf("%s: %s", err, bytes.TrimSpace(out))
-					}
-					return nil
-				}
-			} else {
-				do = func() error {
-					if st == "remove" {
-						return os.Remove(dest)
-					}
-					b, err := os.ReadFile(cli)
-					if err == nil {
-						err = os.MkdirAll(filepath.Dir(dest), 0o755)
-					}
-					// Through a rename, a running mcc keeps its old file.
-					if err == nil {
-						err = os.WriteFile(dest+".new", b, 0o755)
-					}
-					if err == nil {
-						err = os.Rename(dest+".new", dest)
-					}
-					return err
-				}
-			}
-			run := func() {
-				btn.SetEnabled(false)
-				go func() {
-					err := do()
-					mainthread.Start(func() {
-						if open {
-							btn.SetEnabled(true)
-							label()
-						}
-						switch {
-						case err != nil:
-							showError(err)
-						case state() != st: // not cancelled
-							logf("%s", done)
-							showInfo("mcc command", done)
-						}
-					})
-				}()
-			}
-			if _, err := os.Lstat(dest); err == nil && st == "install" {
-				confirm("mcc command", dest+" is another program called mcc. Replace it with this app's?", run)
-				return
-			}
-			run()
-		})
-	}
 	v.AddWidget(box.QWidget)
 	d.Open()
 }

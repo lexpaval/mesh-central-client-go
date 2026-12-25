@@ -62,7 +62,7 @@ windows)
 		cp "$exe" "$work/mcc-gui.exe"
 		CGO_ENABLED=0 go build -trimpath -ldflags "$cliflags" -o "$work/mcc.exe" .
 		rm -f "${exe%.exe}.zip"
-		(cd "$work" && zip -q "/src/${exe%.exe}.zip" mcc-gui.exe)
+		(cd "$work" && zip -q "/src/${exe%.exe}.zip" mcc-gui.exe mcc.exe)
 		# wixl 0.106 has no arm64 target. The x86 package type installs
 		# natively on Windows on ARM, and this one only writes HKCU and
 		# %LOCALAPPDATA%, which aren't redirected for it.
@@ -90,7 +90,7 @@ macos)
 	c="$app/Contents"
 	mkdir -p "$c/MacOS" "$c/Frameworks" "$c/PlugIns/platforms" "$c/PlugIns/styles" "$c/Resources"
 	GOARCH=$goarch go build -trimpath -ldflags "$ldflags" -o "$c/MacOS/mcc-gui" ./mcc-gui
-	# The CLI rides in the bundle, the About dialog links it onto PATH.
+	# The CLI rides in the bundle, Settings links it onto PATH.
 	CGO_ENABLED=0 GOARCH=$goarch go build -trimpath -ldflags "$cliflags" -o "$c/MacOS/mcc" .
 	cp "$qt/plugins/platforms/libqcocoa.dylib" "$c/PlugIns/platforms/"
 	cp "$qt/plugins/styles/libqmacstyle.dylib" "$c/PlugIns/styles/" 2>/dev/null || true
