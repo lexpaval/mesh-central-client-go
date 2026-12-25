@@ -63,7 +63,7 @@ func handleServerInfoCommand(command map[string]interface{}) {
 	info := serverInfo{name: str("name"), port: int(num("port")), features: num("features"),
 		agentCertHash: str("agentCertHash"), magentURL: str("magenturl"), domain: str("domainsuffix")}
 	settings.deviceMu.Lock()
-	settings.serverInfo = info
+	settings.serverInfo, settings.serverLinks = info, parseServerLinks(si["devicemeshrouterlinks"])
 	settings.deviceMu.Unlock()
 }
 

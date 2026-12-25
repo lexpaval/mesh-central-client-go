@@ -11,7 +11,7 @@ import (
 	"github.com/lexpaval/mesh-central-client-go/internal/meshcentral"
 )
 
-// A device without an agent is taken as online, offers SSH, and nothing
+// A device without an agent is taken as online, offers SSH and routes, and nothing
 // reporting it offline changes that.
 func TestLocalDevice(t *testing.T) {
 	ui(t, func() {
@@ -32,11 +32,12 @@ func TestLocalDevice(t *testing.T) {
 			}
 			return got
 		}
-		if got := titles(devices[0]); !slices.Equal(got, []string{"SSH", "Details", "Notes…"}) {
+		routes := []string{"SSH route", "SFTP route", "RDP route", "HTTP route", "HTTPS route", "Cockpit route", "VNC route", "Add route…", "Details", "Notes…"}
+		if got := titles(devices[0]); !slices.Equal(got, append([]string{"SSH"}, routes...)) {
 			t.Errorf("actions %q", got)
 		}
 		devices[0].SSHSaved = true
-		if got := titles(devices[0]); !slices.Equal(got, []string{"SSH", "SSH with another login…", "Forget SSH login…", "Details", "Notes…"}) {
+		if got := titles(devices[0]); !slices.Equal(got, append([]string{"SSH", "SSH with another login…", "Forget SSH login…"}, routes...)) {
 			t.Errorf("actions with a kept login %q", got)
 		}
 	})

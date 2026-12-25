@@ -619,18 +619,6 @@ func promptForToken(email2fa, sms2fa, emailSent bool) (string, bool) {
 	}
 }
 
-// ParseRouterLink returns the server (host and domain path, as in a profile),
-// auth cookie and login key ("" without one) of the link behind the web UI's
-// "Launch MeshCentral Router" button:
-// mcrouter://host[:port]/[domain/]control.ashx?c=<cookie>&t=<tls hash>[&key=<login key>].
-func ParseRouterLink(link string) (server, cookie, key string, err error) {
-	u, err := url.Parse(strings.TrimSpace(link))
-	if err != nil || u.Scheme != "mcrouter" || u.Host == "" || u.Query().Get("c") == "" {
-		return "", "", "", errors.New("not a MeshCentral Router link (mcrouter://...)")
-	}
-	return u.Host + strings.TrimSuffix(strings.TrimSuffix(u.Path, "control.ashx"), "/"), u.Query().Get("c"), u.Query().Get("key"), nil
-}
-
 // webURL is the web UI's address on server, with the login key if there's one.
 func webURL(server, key string) *url.URL {
 	host, path, _ := strings.Cut(strings.TrimSuffix(server, "/"), "/")
@@ -660,18 +648,18 @@ func promptSSO(server string) error {
 	if !ok {
 		return errors.New("single sign-on cancelled")
 	}
-	linkServer, cookie, key, err := ParseRouterLink(link)
+	l, err := ParseRouterLink(link)
 	if err != nil {
 		return err
 	}
-	if !SameServer(linkServer, server) {
-		return fmt.Errorf("the Router link is for %s, the profile's server is %s", linkServer, server)
+	if !SameServer(l.Server, server) {
+		return fmt.Errorf("the Router link is for %s, the profile's server is %s", l.Server, server)
 	}
-	settings.AuthCookie = cookie
+	settings.AuthCookie = l.Cookie
 	// Stored by StartSocketAs once the server takes it, any web page can open
 	// a Router link with a wrong one.
-	if key != "" {
-		settings.LoginKey = key
+	if l.Key != "" {
+		settings.LoginKey = l.Key
 	}
 	return nil
 }

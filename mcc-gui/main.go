@@ -44,6 +44,8 @@ type activeRoute struct {
 	route  *meshcentral.Route
 	device string
 	user   string // ssh login for an SSH route, "" for ssh's default
+	app    string // what it opens with, "" goes by the port, see opener
+	temp   bool   // a link's, not reopened on the next connect
 }
 
 // UI state, only touched from the Qt thread (background work hands results
@@ -111,14 +113,6 @@ var (
 	iconSetters []func()
 )
 
-// routeChoices are the presets Add route offers: the built-in ones, then the
-// user's from Settings.
-func routeChoices() []routePreset { return append(slices.Clone(presets), customPresets()...) }
-
-// presets are the built-in ports Add route offers, before the user's.
-var presets = []routePreset{{Name: "SSH", Port: 22}, {Name: "RDP", Port: 3389}, {Name: "HTTP", Port: 80}, {Name: "HTTPS", Port: 443},
-	{Name: "Cockpit", Port: 9090}, {Name: "VNC", Port: 5900}}
-
 func main() {
 	link := routerLinkArg()
 	if link != "" && forwardLink(link) {
@@ -142,7 +136,7 @@ func main() {
 	app.OnEvent(func(super func(*qt.QEvent) bool, e *qt.QEvent) bool {
 		if e.Type() == qt.QEvent__FileOpen {
 			if u := qt.UnsafeNewQFileOpenEvent(e.UnsafePointer()).Url(); u.Scheme() == "mcrouter" {
-				handleRouterLink(u.ToString())
+				handleRouterLink(string(u.ToEncoded()))
 				return true
 			}
 		}
@@ -820,13 +814,15 @@ func deviceMenu(m *qt.QMenu, d meshcentral.Device, onBar func(key string) bool) 
 		}
 	}
 	notes := func() { showNotes(d.Id, deviceName(d), false) }
-	if d.Local { // no agent: SSH, details and notes
+	if d.Local { // no agent: SSH, routes, details and notes
 		add("shell", "terminal", "SSH", true, func() { openWebSSH(d, false) })
 		if d.SSHSaved {
 			add("", "terminal", "SSH with another login…", true, func() { openWebSSH(d, true) })
 			add("", "trash-can", "Forget SSH login…", true, func() { forgetSSHLogin(d) })
 		}
+		openMenu(m, d)
 		add("details", "circle-info", "Details", true, func() { openDetails(d) })
+		add("route", "plus", "Add route…", true, showAddRoute)
 		add("", "note-sticky", "Notes…", true, notes)
 		m.AddSeparator()
 		add("", "copy", "Copy node ID", true, copyNodeID)
@@ -844,6 +840,7 @@ func deviceMenu(m *qt.QMenu, d meshcentral.Device, onBar func(key string) bool) 
 	if !off("consent") {
 		consentMenu(d, m)
 	}
+	openMenu(m, d)
 	add("details", "circle-info", "Details", true, func() { openDetails(d) })
 	add("route", "plus", "Add route…", true, showAddRoute)
 	add("run", "play", "Run command…", true, showRunCommand)
@@ -955,6 +952,7 @@ func connect(insecure bool) {
 			if err != nil {
 				logf("Unable to connect with profile %s: %v", name, err)
 				if !retryStart(name, insecure, err) {
+					pendingDevice = ""
 					statusLabel.SetText("Disconnected")
 					showError(err)
 				}
@@ -988,6 +986,8 @@ func connect(insecure bool) {
 				return
 			}
 			session.loading = false
+			link := pendingDevice
+			pendingDevice = ""
 			if err != nil {
 				logf("Device list failed: %v", err)
 				showError(err)
@@ -997,6 +997,10 @@ func connect(insecure bool) {
 			setDevices(devs)
 			logf("Loaded %d devices", len(devs))
 			benchLoaded()
+			rememberServer()
+			if link != "" {
+				handleRouterLink(link)
+			}
 		})
 	}()
 }
@@ -1004,6 +1008,7 @@ func connect(insecure bool) {
 func disconnect() {
 	session.id++
 	session.loading = false
+	pendingDevice = ""
 	reloading, reloadAgain = false, false
 	if reloadTimer != nil {
 		reloadTimer.Stop()
@@ -1197,12 +1202,12 @@ func rebuildRoutes() {
 		rr.open = open
 		r := ar.route
 		open.OnClicked(func() {
-			if err := openCmd(r, ar.user)(); err != nil {
+			if err := ar.open(); err != nil {
 				showError(err)
 			}
 		})
 		cp.OnClicked(func() {
-			s := copyText(r, ar.user)
+			s := ar.copyText()
 			qt.QGuiApplication_Clipboard().SetText(s)
 			logf("Copied %q", s)
 		})
@@ -1236,8 +1241,8 @@ func bindRouteRow(rr *routeRow) {
 	if target == "" {
 		target = "device"
 	}
-	rr.open.SetVisible(opens(r)) // a preset's Open with may have changed
-	svc, ic := service(r.RemotePort, r.UDP)
+	rr.open.SetVisible(ar.opens()) // a preset's Open with may have changed
+	svc, ic := routeService(r.NodeID, r.Target, r.RemotePort, r.UDP, ar.app)
 	d := rowData{
 		title: ar.device + " · " + svc,
 		sub:   fmt.Sprintf("%s » %s:%s · %d active", localAddr(r), target, portLabel(r.RemotePort, r.UDP), r.Active()),
@@ -1861,12 +1866,9 @@ func showAddRoute() {
 
 // showAddRouteFor asks for a route to d and starts it.
 func showAddRouteFor(d meshcentral.Device) {
-	if noAgent(d) {
-		return
-	}
 	name := deviceName(d)
 	f := newForm("Route to "+name, "Start")
-	choices := routeChoices()
+	choices := choicesFor(d)
 	preset := qt.NewQComboBox2()
 	for _, p := range choices {
 		preset.AddItem(fmt.Sprintf("%s (%s)", p.Name, portLabel(p.Port, p.UDP)))
@@ -1876,10 +1878,17 @@ func showAddRouteFor(d meshcentral.Device) {
 	proto := protocolCombo(false)
 	f.add("Protocol", proto.QWidget)
 	isUDP := func() bool { return proto.CurrentIndex() == 1 }
-	// User is only for routes that open with SSH, shown while the port does.
+	// app is the preset's while its port stands, another goes by the port.
+	app := func() string {
+		if c := choices[preset.CurrentIndex()]; remotePort.Text() == strconv.Itoa(c.Port) && isUDP() == c.UDP {
+			return c.app
+		}
+		return ""
+	}
+	// User is only for routes that open with SSH or SFTP.
 	isSSH := func() bool {
 		p, err := strconv.Atoi(remotePort.Text())
-		return err == nil && openKind(p, isUDP()) == "ssh"
+		return err == nil && asksUser(opener(p, isUDP(), app()).Open)
 	}
 	// user@host, as mcc ssh takes it, would fail only once connecting.
 	target := f.entry("Target host", "", "the device itself", func(s string) error {
@@ -1903,6 +1912,7 @@ func showAddRouteFor(d meshcentral.Device) {
 	}
 	remotePort.OnTextChanged(func(string) { showUser() })
 	proto.OnCurrentIndexChanged(func(int) { showUser() })
+	localPort := f.entry("Local port", "", "auto", portValidator(true))
 	pick := func(i int) {
 		remotePort.SetText(strconv.Itoa(choices[i].Port))
 		proto.SetCurrentIndex(0)
@@ -1910,14 +1920,22 @@ func showAddRouteFor(d meshcentral.Device) {
 			proto.SetCurrentIndex(1)
 		}
 		target.SetText(choices[i].Target)
+		localPort.SetText("")
+		if p := choices[i].localPort; p != 0 {
+			localPort.SetText(strconv.Itoa(p))
+		}
+		showUser() // two presets may share a port
 	}
 	preset.OnActivated(pick)
 	// It opens on the preset of the last route started, by port and
 	// protocol as the user's presets may have moved.
-	last := max(0, slices.IndexFunc(choices, func(p routePreset) bool { return portLabel(p.Port, p.UDP) == pref("routePreset") }))
+	last := max(0, slices.IndexFunc(choices, func(c routeChoice) bool { return c.key() == pref("routePreset") }))
 	preset.SetCurrentIndex(last)
 	pick(last)
-	localPort := f.entry("Local port", "", "auto", portValidator(true))
+	if d.Local { // see meshcentral.Route
+		f.fl.SetRowVisible2(target.QWidget, false)
+		f.fl.SetRowVisible2(proto.QWidget, d.Relay != "")
+	}
 	bind := f.entry("Bind address", "", "127.0.0.1", nil)
 	// Open on start runs the route's Open action once it listens. The choice
 	// is remembered.
@@ -1932,8 +1950,7 @@ func showAddRouteFor(d meshcentral.Device) {
 	})
 	f.addFooter(openNow.QWidget)
 	f.show(0, func() {
-		p := choices[preset.CurrentIndex()]
-		setPref("routePreset", portLabel(p.Port, p.UDP))
+		setPref("routePreset", choices[preset.CurrentIndex()].key())
 		rp, _ := strconv.Atoi(remotePort.Text())
 		lp, _ := strconv.Atoi(localPort.Text())
 		t := strings.TrimSpace(target.Text())
@@ -1944,57 +1961,76 @@ func showAddRouteFor(d meshcentral.Device) {
 		if isSSH() {
 			u = strings.TrimSpace(user.Text())
 		}
-		useRoute(name, &meshcentral.Route{
+		useRoute(&activeRoute{device: name, user: u, app: app(), route: &meshcentral.Route{
 			NodeID:      d.Id,
 			BindAddress: strings.TrimSpace(bind.Text()),
 			LocalPort:   lp,
 			Target:      t,
 			RemotePort:  rp,
 			UDP:         isUDP(),
-		}, u, openNow.IsChecked())
+		}}, openNow.IsChecked())
 		tabs.SetCurrentWidget(routesTab)
 	})
 }
 
-// useRoute starts r, or reuses a running route to the same place, records
-// it in Recent and opens it if asked. user is the ssh login of an SSH route,
-// a reused route takes it.
-func useRoute(device string, r *meshcentral.Route, user string, open bool) {
-	a := recentAction{Kind: "route", NodeID: r.NodeID, Device: device, BindAddress: r.BindAddress, LocalPort: r.LocalPort, Target: r.Target, RemotePort: r.RemotePort, UDP: r.UDP, User: user}
-	i := slices.IndexFunc(routes, func(ar *activeRoute) bool {
-		x := ar.route
+// useRoute starts ar, or reuses a running route to the same place and
+// client, records it in Recent and opens it if asked. A reused route takes
+// ar's user, and stays for the next connect once asked for by more than a
+// link.
+func useRoute(ar *activeRoute, open bool) {
+	r, link := ar.route, ar.temp || ar.app != ""
+	a := recentAction{Kind: "route", NodeID: r.NodeID, Device: ar.device, BindAddress: r.BindAddress, LocalPort: r.LocalPort, Target: r.Target, RemotePort: r.RemotePort, UDP: r.UDP, User: ar.user, App: ar.app}
+	i := slices.IndexFunc(routes, func(o *activeRoute) bool {
+		x := o.route
 		return x.NodeID == r.NodeID && x.BindAddress == r.BindAddress && x.Target == r.Target && x.RemotePort == r.RemotePort && x.UDP == r.UDP &&
-			(r.LocalPort == 0 || x.LocalPort == r.LocalPort)
+			o.app == ar.app && (r.LocalPort == 0 || x.LocalPort == r.LocalPort)
 	})
 	if i >= 0 {
-		r = routes[i].route
-		if routes[i].user != user {
-			routes[i].user = user
+		running := routes[i]
+		if running.user != ar.user || running.temp && !ar.temp {
+			running.user, running.temp = ar.user, running.temp && ar.temp
 			saveRoutes()
 		}
+		ar = running
 	} else {
-		if err := startRoute(device, user, r); err != nil {
+		if err := startRoute(ar); err != nil {
 			showError(err)
 			return
 		}
 		saveRoutes()
 	}
 	recordRecent(a)
-	if open && opens(r) {
-		if err := openCmd(r, user)(); err != nil {
+	switch p := ar.opener(); {
+	case !open:
+	case p.Open != "none":
+		if err := ar.open(); err != nil {
 			showError(err)
 		}
+	case link && p.Name == "": // not a preset that says to open nothing
+		showInfo("No client for this link", noClient(ar))
 	}
 }
 
-func startRoute(device, user string, r *meshcentral.Route) error {
-	r.Out = logWriter(device)
+// noClient says where a link's route listens when nothing here opens it.
+func noClient(ar *activeRoute) string {
+	r, preset := ar.route, "named "+ar.app
+	what := fmt.Sprintf("Nothing here opens %q links.", ar.app)
+	if ar.app == "" || ar.app == meshcentral.AppCustom {
+		what, preset = "The link doesn't say what opens it.", "for port "+portLabel(r.RemotePort, r.UDP)
+	}
+	return fmt.Sprintf("%s The route to %s is running, connect your client to %s.\n\nTo open it from here, add a route preset %s in Settings.",
+		what, ar.device, localAddr(r), preset)
+}
+
+func startRoute(ar *activeRoute) error {
+	r := ar.route
+	r.Out = logWriter(ar.device)
 	if err := r.Start(); err != nil {
 		return err
 	}
-	routes = append(routes, &activeRoute{route: r, device: device, user: user})
+	routes = append(routes, ar)
 	rebuildRoutes()
-	logf("%s: listening on %s for port %s", device, localAddr(r), portLabel(r.RemotePort, r.UDP))
+	logf("%s: listening on %s for port %s", ar.device, localAddr(r), portLabel(r.RemotePort, r.UDP))
 	return nil
 }
 
@@ -2005,6 +2041,7 @@ type savedRoute struct {
 	LocalPort, RemotePort               int
 	UDP                                 bool   `json:",omitempty"`
 	User                                string `json:",omitempty"`
+	App                                 string `json:",omitempty"`
 }
 
 // saveRoutes remembers the running routes. Adding and stopping one saves,
@@ -2012,8 +2049,9 @@ type savedRoute struct {
 func saveRoutes() {
 	var saved []savedRoute
 	for _, ar := range routes {
-		r := ar.route
-		saved = append(saved, savedRoute{ar.device, r.NodeID, r.BindAddress, r.Target, r.LocalPort, r.RemotePort, r.UDP, ar.user})
+		if r := ar.route; !ar.temp {
+			saved = append(saved, savedRoute{ar.device, r.NodeID, r.BindAddress, r.Target, r.LocalPort, r.RemotePort, r.UDP, ar.user, ar.app})
+		}
 	}
 	if len(saved) == 0 {
 		setProfilePref(session.profile, "routes", "")
@@ -2031,7 +2069,8 @@ func restoreRoutes() {
 		return
 	}
 	for _, sr := range saved {
-		err := startRoute(sr.Device, sr.User, &meshcentral.Route{NodeID: sr.NodeID, BindAddress: sr.BindAddress, LocalPort: sr.LocalPort, Target: sr.Target, RemotePort: sr.RemotePort, UDP: sr.UDP})
+		err := startRoute(&activeRoute{device: sr.Device, user: sr.User, app: sr.App,
+			route: &meshcentral.Route{NodeID: sr.NodeID, BindAddress: sr.BindAddress, LocalPort: sr.LocalPort, Target: sr.Target, RemotePort: sr.RemotePort, UDP: sr.UDP}})
 		if err != nil {
 			logf("%s: route for port %s not reopened, %v", sr.Device, portLabel(sr.RemotePort, sr.UDP), err)
 		}
@@ -2103,7 +2142,7 @@ func showSSHConfig() {
 		userName = u.Username[strings.LastIndex(u.Username, `\`)+1:]
 	}
 	user := f.entry("User", userName, "", nil)
-	port := f.entry("SSH port", "22", "", portValidator(false))
+	port := f.entry("SSH port", strconv.Itoa(cmp.Or(d.Ports.SSH, 22)), "", portValidator(false))
 	mccPath := "mcc"
 	if p, err := exec.LookPath("mcc"); err == nil {
 		mccPath = p
@@ -2129,7 +2168,7 @@ func showSSHConfig() {
 			profile = "'" + profile + "'"
 		}
 		cmd := fmt.Sprintf("%s ssh -i '%s' -P %s", bin, d.Id, profile)
-		if port.Text() != "22" {
+		if port.Text() != "22" || d.Ports.SSH != 0 { // mcc goes by the device's without -p
 			cmd += " -p " + port.Text()
 		}
 		if session.insecure {
@@ -2525,34 +2564,60 @@ func localAddr(r *meshcentral.Route) string {
 }
 
 // sshAlias names a device for ssh, the SSH config snippet's Host alias.
-func sshAlias(d meshcentral.Device) string {
+func sshAlias(d meshcentral.Device) string { return aliasSafe(cmp.Or(d.Name, deviceName(d))) }
+
+func aliasSafe(s string) string {
 	return strings.Map(func(r rune) rune {
 		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' || r == '.' {
 			return r
 		}
 		return '-'
-	}, strings.ToLower(cmp.Or(d.Name, deviceName(d))))
+	}, strings.ToLower(s))
 }
 
 // sshArgs is the ssh command for an SSH route, logging in as user unless
-// "". The host key is stored under the device, like with the SSH config
-// snippet, not under 127.0.0.1:port, which later routes to other devices
-// reuse.
+// "".
 func sshArgs(r *meshcentral.Route, user string) []string {
 	host, port, _ := net.SplitHostPort(localAddr(r))
 	args := []string{"ssh", "-p", port}
 	if user != "" { // -l, not user@host: the name can't pass as an option
 		args = append(args, "-l", user)
 	}
-	if i, ok := deviceIdx[r.NodeID]; ok {
-		args = append(args, "-o", "HostKeyAlias="+sshAlias(devices[i]))
-	}
-	return append(args, host)
+	return append(append(args, hostKeyArgs(r)...), host)
 }
 
-// sshUserValid checks an SSH route's user, "" for ssh's default. macOS
-// pastes the ssh command into a script unquoted, so no quotes, backslashes
-// or spaces, and nothing ssh would read as an option or expand.
+// sftpArgs is sshArgs for OpenSSH's sftp, which has no -l and takes IPv6
+// addresses in brackets.
+func sftpArgs(r *meshcentral.Route, user string) []string {
+	host, port, _ := net.SplitHostPort(localAddr(r))
+	args := []string{"sftp", "-P", port}
+	if user != "" {
+		args = append(args, "-o", "User="+user)
+	}
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	return append(append(args, hostKeyArgs(r)...), host)
+}
+
+// hostKeyArgs stores the host key under the device, like with the SSH config
+// snippet, not under 127.0.0.1:port, which later routes to other devices
+// reuse. A host behind the device has its own.
+func hostKeyArgs(r *meshcentral.Route) []string {
+	i, ok := deviceIdx[r.NodeID]
+	if !ok {
+		return nil
+	}
+	alias := sshAlias(devices[i])
+	if r.Target != "" {
+		alias += "-" + aliasSafe(r.Target)
+	}
+	return []string{"-o", "HostKeyAlias=" + alias}
+}
+
+// sshUserValid checks an SSH route's user, "" for ssh's default. Copy
+// gives the command unquoted on Windows, so no quotes, backslashes or
+// spaces, and nothing ssh would read as an option or expand.
 func sshUserValid(s string) error {
 	if s != "" && (!sshConfigSafe(s) || strings.HasPrefix(s, "-") || strings.ContainsFunc(s, unicode.IsSpace)) {
 		return errors.New("no spaces, quotes, backslashes or %, and no leading -")
@@ -2563,152 +2628,89 @@ func sshUserValid(s string) error {
 // lastSSHUser is the user of the device's last SSH route in Recent, for
 // the next one.
 func lastSSHUser(nodeID string) string {
+	if a := lastLogin(nodeID, func(*recentAction) bool { return true }); a != nil {
+		return a.User
+	}
+	return ""
+}
+
+// lastLogin is the device's last route in Recent with an SSH login that
+// match takes, nil for none.
+func lastLogin(nodeID string, match func(*recentAction) bool) *recentAction {
 	var last *recentAction
 	for _, a := range recent {
-		if a.Kind == "route" && a.NodeID == nodeID && openKind(a.RemotePort, a.UDP) == "ssh" && (last == nil || a.Last > last.Last) {
+		if a.Kind == "route" && a.NodeID == nodeID && asksUser(opener(a.RemotePort, a.UDP, a.App).Open) && match(a) && (last == nil || a.Last > last.Last) {
 			last = a
 		}
 	}
-	if last == nil {
-		return ""
-	}
-	return last.User
+	return last
 }
 
-// terminals are tried in order on Linux, with the flag that runs a command.
-var terminals = [][]string{
-	{"xdg-terminal-exec"}, {"x-terminal-emulator", "-e"}, {"ptyxis", "--"}, {"gnome-terminal", "--"},
-	{"konsole", "-e"}, {"xfce4-terminal", "-x"}, {"alacritty", "-e"}, {"kitty"}, {"foot"}, {"xterm", "-e"},
-}
-
-// openTerminal runs args in a new terminal window.
-func openTerminal(args []string) error {
-	switch runtime.GOOS {
-	case "windows": // a console program started from a GUI gets its own window
-		return startCommand(exec.Command(args[0], args[1:]...))
-	case "darwin": // the args are plain words, no quoting needed
-		script := fmt.Sprintf(`tell application "Terminal" to do script "%s"`, strings.Join(args, " "))
-		return startCommand(exec.Command("osascript", "-e", script, "-e", `tell application "Terminal" to activate`))
-	}
-	for _, t := range terminals {
-		if _, err := exec.LookPath(t[0]); err == nil {
-			return startCommand(exec.Command(t[0], append(t[1:], args...)...))
-		}
-	}
-	return errors.New("no terminal emulator found, use Copy for the ssh command")
-}
-
-// startConsole starts external clients on Windows instead, see launch_windows.go.
-var startConsole func(*exec.Cmd) error
-
-func startCommand(cmd *exec.Cmd) error {
-	if startConsole != nil {
-		return startConsole(cmd)
-	}
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	// Reap external clients without blocking the UI while their windows are open.
-	go func() { _ = cmd.Wait() }()
-	return nil
-}
-
-// opens says whether a route has an Open action, a UDP route only through
+// opens says whether the route has an Open action, a UDP route only through
 // a preset with a link or a program.
-func opens(r *meshcentral.Route) bool { return openKind(r.RemotePort, r.UDP) != "none" }
+func (ar *activeRoute) opens() bool { return ar.opener().Open != "none" }
 
-func copyText(r *meshcentral.Route, user string) string {
-	switch openKind(r.RemotePort, r.UDP) {
+// copyText is what Copy gives: the command, link or address to connect with.
+func (ar *activeRoute) copyText() string {
+	switch p := ar.opener(); p.Open {
 	case "ssh":
-		return strings.Join(sshArgs(r, user), " ")
+		return shellLine(sshArgs(ar.route, ar.user), runtime.GOOS)
+	case "sftp":
+		return shellLine(sftpArgs(ar.route, ar.user), runtime.GOOS)
 	case "http", "https":
-		return webURL(r).String()
+		return webURL(ar.route, p.Open).String()
 	case "link":
-		return linkURL(r).String()
+		return linkURL(ar.route, p.Scheme).String()
 	}
-	return localAddr(r)
+	return localAddr(ar.route)
 }
 
-// linkURL is a link preset's scheme://address:port for a route.
-func linkURL(r *meshcentral.Route) *url.URL {
-	p, _ := presetFor(r.RemotePort, r.UDP)
-	return &url.URL{Scheme: p.Scheme, Host: localAddr(r)}
-}
-
-// webURL is the browser link for a route, https for the ports that serve TLS.
-func webURL(r *meshcentral.Route) *url.URL {
-	scheme := "http"
-	if openKind(r.RemotePort, r.UDP) == "https" {
-		scheme = "https"
-	}
+// linkURL is scheme://address:port for a route.
+func linkURL(r *meshcentral.Route, scheme string) *url.URL {
 	return &url.URL{Scheme: scheme, Host: localAddr(r)}
 }
 
-// openCmd returns the action for the route's Open button: a terminal for
-// SSH as user, the RDP client for RDP, a link or program preset's client
-// and the browser for any other port.
-func openCmd(r *meshcentral.Route, user string) func() error {
-	switch openKind(r.RemotePort, r.UDP) {
+// webURL is the browser link for a route, http unless open is "https".
+func webURL(r *meshcentral.Route, open string) *url.URL {
+	if open != "https" {
+		open = "http"
+	}
+	return linkURL(r, open)
+}
+
+// sftpURL is the sftp:// link for a route, with its user.
+func sftpURL(ar *activeRoute) *url.URL {
+	u := linkURL(ar.route, "sftp")
+	u.Path = "/"
+	if ar.user != "" {
+		u.User = url.User(ar.user)
+	}
+	return u
+}
+
+// open runs the route's Open action: a terminal for SSH, the RDP client for
+// RDP, a link or program preset's client and the browser for any other port.
+func (ar *activeRoute) open() error {
+	r, p := ar.route, ar.opener()
+	switch p.Open {
 	case "none":
-		return func() error { return errors.New("this route opens nothing, Copy gives its address") }
+		return errors.New("this route opens nothing, Copy gives its address")
 	case "ssh":
-		return func() error { return openTerminal(sshArgs(r, user)) }
+		return openTerminal(sshArgs(r, ar.user))
+	case "sftp":
+		return openSFTP(ar)
 	case "rdp":
-		if runtime.GOOS == "windows" { // mstsc doesn't register rdp://
-			return func() error { return startCommand(exec.Command("mstsc", "/v:"+localAddr(r))) }
-		}
-		return func() error {
-			if !hasHandler("rdp") {
-				return errors.New("no application opens rdp:// links, install an RDP client such as Remmina")
-			}
-			return openURL(rdpURL(r, runtime.GOOS))
-		}
+		return openRDP(ar)
 	case "link":
-		return func() error {
-			u := linkURL(r)
-			if !hasHandler(u.Scheme) {
-				return fmt.Errorf("no application opens %s:// links", u.Scheme)
-			}
-			return openURL(u)
-		}
+		return openURL(linkURL(r, p.Scheme))
 	case "program":
-		return func() error {
-			p, _ := presetFor(r.RemotePort, r.UDP)
-			device := ""
-			if i, ok := deviceIdx[r.NodeID]; ok {
-				device = deviceName(devices[i])
-			}
-			if err := startCommand(programCmd(p, r, device, runtime.GOOS)); err != nil {
-				return fmt.Errorf("%s: %w", p.Name, err)
-			}
-			return nil
+		device := ""
+		if i, ok := deviceIdx[r.NodeID]; ok {
+			device = deviceName(devices[i])
 		}
+		return openProgram(p, programCmd(p, r, device, runtime.GOOS))
 	}
-	return func() error { return openURL(webURL(r)) }
-}
-
-// hasHandler is false when Linux has no application for scheme:// links,
-// xdg-open would fail silently. Other systems say so themselves.
-func hasHandler(scheme string) bool {
-	if runtime.GOOS != "linux" {
-		return true
-	}
-	out, err := exec.Command("xdg-mime", "query", "default", "x-scheme-handler/"+scheme).Output()
-	return err != nil || len(bytes.TrimSpace(out)) > 0
-}
-
-// openURL opens a link in its default application. macOS gets it through
-// open, QUrl would reencode Microsoft's rdp:// form.
-func openURL(u *url.URL) error {
-	if runtime.GOOS == "darwin" {
-		return startCommand(exec.Command("open", u.String()))
-	}
-	q := qt.NewQUrl3(u.String())
-	defer q.Delete()
-	if !qt.QDesktopServices_OpenUrl(q) {
-		return fmt.Errorf("no application opens %s:// links", u.Scheme)
-	}
-	return nil
+	return openURL(webURL(r, p.Open))
 }
 
 // rdpURL is the rdp:// link for a route: Microsoft's clients on macOS take

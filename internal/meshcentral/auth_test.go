@@ -348,9 +348,9 @@ func TestParseRouterLink(t *testing.T) {
 		{"https://mesh.example.com/control.ashx?c=x", "", "", ""},
 		{"mcrouter://mesh.example.com/control.ashx?t=h", "", "", ""},
 	} {
-		server, cookie, key, err := ParseRouterLink(tc.link)
-		if server != tc.server || cookie != tc.cookie || key != tc.key || (err != nil) != (tc.server == "") {
-			t.Errorf("ParseRouterLink(%q) = %q, %q, %q, %v", tc.link, server, cookie, key, err)
+		l, err := ParseRouterLink(tc.link)
+		if l != (RouterLink{Server: tc.server, Cookie: tc.cookie, Key: tc.key}) || (err != nil) != (tc.server == "") {
+			t.Errorf("ParseRouterLink(%q) = %+v, %v", tc.link, l, err)
 		}
 	}
 	if u := webURL("mesh.example.com:8443/tenant", "abc123").String(); u != "https://mesh.example.com:8443/tenant/?key=abc123" {

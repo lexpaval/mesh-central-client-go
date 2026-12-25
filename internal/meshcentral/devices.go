@@ -64,6 +64,7 @@ func parseNode(meshID string, node map[string]interface{}) (d Device, ok bool) {
 		Users:       strs(node["users"]),
 		UPNUsers:    strs(node["upnusers"]),
 		Sessions:    parseSessions(node["sessions"]),
+		Ports:       Ports{SSH: num("sshport"), RDP: num("rdpport"), VNC: num("rfbport"), HTTP: num("httpport"), HTTPS: num("httpsport")},
 	}
 	if agent := obj(node["agent"]); agent != nil {
 		d.Agent, d.AgentTag, d.Caps = true, str(agent["tag"]), -1
@@ -81,14 +82,15 @@ func parseNode(meshID string, node map[string]interface{}) (d Device, ok bool) {
 	// as the web UI offers to connect to it. Its address is its host.
 	if num("mtype") == GroupLocal || settings.groupTypes[meshID] == GroupLocal {
 		d.Local, d.Pwr = true, 1
-		d.IP = cmp.Or(d.IP, text("host"))
+		d.Host, d.Relay = text("host"), settings.groupRelays[meshID]
+		d.IP = cmp.Or(d.IP, d.Host)
 	}
 	d.SSHSaved = num("ssh") != 0 // the kind of login, only for this user
 	return d, d.Id != ""
 }
 
 func handleMeshesCommand(command map[string]interface{}) {
-	groups, types := map[string]string{}, map[string]int{}
+	groups, types, relays := map[string]string{}, map[string]int{}, map[string]string{}
 	var list []Group
 	meshes, _ := command["meshes"].([]interface{})
 	for _, m := range meshes {
@@ -96,10 +98,10 @@ func handleMeshesCommand(command map[string]interface{}) {
 		id, _ := mesh["_id"].(string)
 		name, _ := mesh["name"].(string)
 		mtype, _ := mesh["mtype"].(float64)
-		groups[id], types[id] = name, int(mtype)
+		groups[id], types[id], relays[id] = name, int(mtype), str(mesh["relayid"])
 		list = append(list, Group{ID: id, Name: name, Type: int(mtype)})
 	}
-	settings.groups, settings.groupTypes = groups, types
+	settings.groups, settings.groupTypes, settings.groupRelays = groups, types, relays
 	settings.deviceMu.Lock()
 	defer settings.deviceMu.Unlock()
 	settings.groupList = list

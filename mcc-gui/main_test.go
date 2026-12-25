@@ -133,19 +133,19 @@ func TestMoreMenu(t *testing.T) {
 			}
 			return ts
 		}
-		never := []string{"Notes…", "Power", "Copy node ID", "Copy SSH config…"}
+		never := []string{"Open", "Notes…", "Power", "Copy node ID", "Copy SSH config…"}
 		if got := texts(); !slices.Equal(got, never) {
 			t.Errorf("with the whole bar showing, %v", got)
 		}
 		barActs["route"].SetVisible(false)
 		barActs["consent"].SetVisible(false)
-		if got, want := texts(), append([]string{"User consent", "Add route…"}, never...); !slices.Equal(got, want) {
+		if got, want := texts(), []string{"User consent", "Open", "Add route…", "Notes…", "Power", "Copy node ID", "Copy SSH config…"}; !slices.Equal(got, want) {
 			t.Errorf("without consent and route, %v, want %v", got, want)
 		}
 		m := qt.NewQMenu2()
 		defer m.Delete()
 		deviceMenu(m, meshcentral.Device{Id: "a", Name: "a", Conn: 1}, nil)
-		if n := len(m.Actions()); n != 12 { // the right-click menu has it all, a separator too
+		if n := len(m.Actions()); n != 13 { // the right-click menu has it all, a separator too
 			t.Errorf("the right-click menu has %d entries", n)
 		}
 	})
@@ -688,7 +688,7 @@ func TestRoutesReopen(t *testing.T) {
 		defer closeAll()
 
 		// An automatic local port is remembered as the one it got.
-		if err := startRoute("dev", "root", &meshcentral.Route{NodeID: "node//1", RemotePort: 22}); err != nil {
+		if err := startRoute(&activeRoute{device: "dev", user: "root", route: &meshcentral.Route{NodeID: "node//1", RemotePort: 22}}); err != nil {
 			t.Error(err)
 			return
 		}
@@ -727,7 +727,7 @@ func TestUDPRouteReopens(t *testing.T) {
 			routes = nil
 			setProfilePref("p", "routes", "")
 		}()
-		if err := startRoute("dev", "", &meshcentral.Route{NodeID: "node//1", RemotePort: 53, UDP: true}); err != nil {
+		if err := startRoute(&activeRoute{device: "dev", user: "", route: &meshcentral.Route{NodeID: "node//1", RemotePort: 53, UDP: true}}); err != nil {
 			t.Error(err)
 			return
 		}
@@ -754,7 +754,7 @@ func TestRDPURL(t *testing.T) {
 	if got := rdpURL(r, "darwin").String(); got != "rdp://full%20address=s:127.0.0.1:40123" {
 		t.Errorf("darwin: %s", got)
 	}
-	if openCmd(r, "") == nil {
+	if !(&activeRoute{route: r}).opens() {
 		t.Error("RDP route has no Open action")
 	}
 }
@@ -766,7 +766,7 @@ func TestWebURL(t *testing.T) {
 		8443: "https://127.0.0.1:40123",
 	} {
 		r := &meshcentral.Route{LocalPort: 40123, RemotePort: port}
-		if got := webURL(r).String(); got != want {
+		if got := webURL(r, opener(port, false, "").Open).String(); got != want {
 			t.Errorf("port %d: %s, want %s", port, got, want)
 		}
 	}
@@ -793,12 +793,12 @@ func TestRouteClientAddresses(t *testing.T) {
 				t.Errorf("local address = %q, want %q", got, tc.addr)
 			}
 			wantSSH := "ssh -p 40123 " + tc.host
-			if got := copyText(r, ""); got != wantSSH {
+			if got := (&activeRoute{route: r}).copyText(); got != wantSSH {
 				t.Errorf("SSH command = %q, want %q", got, wantSSH)
 			}
 			for _, port := range []int{80, 443, 3389} {
 				r.RemotePort = port
-				link := copyText(r, "")
+				link := (&activeRoute{route: r}).copyText()
 				scheme := "http"
 				if port == 443 {
 					scheme = "https"
@@ -823,7 +823,7 @@ func TestSSHOpen(t *testing.T) {
 	})
 	r := &meshcentral.Route{NodeID: "node//1", LocalPort: 40123, RemotePort: 22}
 	want := "ssh -p 40123 -l root -o HostKeyAlias=lab-bench-1 127.0.0.1"
-	if got := copyText(r, "root"); got != want {
+	if got := (&activeRoute{route: r, user: "root"}).copyText(); got != want {
 		t.Fatalf("copy %q, want %q", got, want)
 	}
 	if runtime.GOOS != "linux" {
@@ -832,8 +832,9 @@ func TestSSHOpen(t *testing.T) {
 	// The first terminal found runs ssh with the same arguments.
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "ptyxis"), []byte("#!/bin/sh\necho \"$@\" > \"$0.args\"\n"), 0o755)
+	os.WriteFile(filepath.Join(dir, "ssh"), []byte("#!/bin/sh\n"), 0o755)
 	t.Setenv("PATH", dir)
-	if err := openCmd(r, "root")(); err != nil {
+	if err := (&activeRoute{route: r, user: "root"}).open(); err != nil {
 		t.Fatal(err)
 	}
 	var got []byte
@@ -846,9 +847,9 @@ func TestSSHOpen(t *testing.T) {
 	if string(got) != "-- "+want+"\n" {
 		t.Fatalf("terminal got %q", got)
 	}
-	t.Setenv("PATH", t.TempDir())
-	if err := openCmd(r, "root")(); err == nil {
-		t.Fatal("no error without a terminal")
+	os.Remove(filepath.Join(dir, "ptyxis"))
+	if err := (&activeRoute{route: r, user: "root"}).open(); err == nil || !strings.Contains(err.Error(), "No terminal") {
+		t.Fatalf("without a terminal: %v", err)
 	}
 }
 
@@ -1024,7 +1025,7 @@ func TestRecentRouteReplay(t *testing.T) {
 		defer closeAll()
 
 		// A running route is reused, the automatic local port stays automatic.
-		useRoute("a", &meshcentral.Route{NodeID: "a", RemotePort: 5900}, "", false)
+		useRoute(&activeRoute{device: "a", route: &meshcentral.Route{NodeID: "a", RemotePort: 5900}}, false)
 		replayRecent(recent[0])
 		if len(routes) != 1 || len(recent) != 1 || recent[0].Uses != 2 || recent[0].LocalPort != 0 {
 			t.Errorf("%d routes, recent %+v", len(routes), recent)

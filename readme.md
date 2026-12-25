@@ -60,9 +60,11 @@ One login covers every device. The desktop app and the CLI share profiles, crede
   <img alt="MeshCentral Client Desktop tab showing a remote screen with the display, quality and input toolbar" src="docs/screenshots/light-desktop.png" width="1200">
 </picture>
 
-**Routes.** Add as many TCP or UDP port forwards per device as needed; each starts and stops on its own and reopens on the same local port at the next connect. **Open** launches the matching client: the browser for web ports, `ssh` in a terminal, and `mstsc` or the system's `rdp://` handler for RDP. **Copy** gives the device's node ID, or a ready `~/.ssh/config` block for `ssh` and VS Code Remote-SSH. A UDP route opens only through a link or program preset; see [UDP routes](#udp-routes) for what the agent supports.
+**Routes.** Add as many TCP or UDP port forwards per device as needed; each starts and stops on its own and reopens on the same local port at the next connect. **Open** launches the matching client: the browser for web ports, `ssh` in a terminal, and `mstsc` or the system's `rdp://` handler for RDP. If the computer has no client for a route, a message says what to install, and the route keeps running for any other client. **Copy** gives the device's node ID, or a ready `~/.ssh/config` block for `ssh` and VS Code Remote-SSH. A UDP route opens only through a link or program preset; see [UDP routes](#udp-routes) for what the agent supports.
 
-**Devices without an agent.** Devices in a "Local devices" group show as online, since nothing reports their state, with their address and "no agent". Double-click or **SSH** opens a terminal tab where the server logs in to the device itself, as the web UI's SSH does. It uses the login the server keeps for you, or asks for a user and a password or private key and can save it on the server. The device's menu offers **SSH with another login** and **Forget SSH login**. The server needs `"ssh": true` in its domain settings.
+**Links from the web UI.** A device's RDP, SSH, SCP and custom links in the web UI open in the app: it connects if it has to, starts the route and opens the matching client. The device's **Open** menu and the quick actions offer the same on every system, with the links an administrator set up on the server. See [Device links](#device-links).
+
+**Devices without an agent.** Devices in a "Local devices" group show as online, since nothing reports their state, with their address and "no agent". Double-click or **SSH** opens a terminal tab where the server logs in to the device itself, as the web UI's SSH does. It uses the login the server keeps for you, or asks for a user and a password or private key and can save it on the server. The device's menu offers **SSH with another login** and **Forget SSH login**. The server needs `"ssh": true` in its domain settings. TCP routes to these devices work too, through the server or the group's relay device.
 
 **Details.** What the web UI's General and Details tabs show: group, tags, logged-in users, open sessions, security status (firewall, antivirus, updates), operating system, agent, network interfaces, BIOS, TPM, memory, disks and battery.
 
@@ -84,7 +86,7 @@ One login covers every device. The desktop app and the CLI share profiles, crede
 
 **Session visibility.** Tabs and routes are marked when the server records the session. When a device asks its local user for consent, the tab shows the agent's message until access is granted. **User consent**, in the device's menu, toolbar and quick actions, asks the user even where the server doesn't require it: for the desktop, a shell or files, and for the desktop with or without a privacy bar on the device's screen, from which the user can end the session. As in the web UI, this only adds to the server's consent policy. The log keeps a line for each session start, consent, recording, end, and every control connection drop and reconnect.
 
-**Settings** apply immediately and are kept per profile: theme, the double-click action, auto-connect on start, and **route presets**. A preset sets a name, remote port and protocol, optional target host and the client to open: browser, SSH terminal, RDP client, any URL scheme (`sftp://`, `vnc://`, `smb://`) handled by the OS, a program with arguments (`%L`, `%P` and `%N` are the local address, local port and device name), or nothing. Presets appear in **Add route** and in quick actions.
+**Settings** apply immediately and are kept per profile: theme, the double-click action, auto-connect on start, and **route presets**. A preset sets a name, remote port and protocol, optional target host and the client to open: browser, SSH terminal, SFTP client, RDP client, any URL scheme (`sftp://`, `vnc://`, `smb://`) handled by the OS, a program with arguments (`%L`, `%P` and `%N` are the local address, local port and device name), or nothing. Presets appear in **Add route** and in quick actions.
 
 Screenshots come from a local dummy server with fictional devices; no real account or device is involved.
 
@@ -151,6 +153,36 @@ remoteport
 ### UDP routes
 
 `-u` (or **Protocol: UDP** in the app) forwards datagrams instead of connections. Each local client address gets its own tunnel, closed after a minute without traffic either way. The MeshCentral agent sends UDP from an IPv4 socket, so IPv6 targets are refused. Replies must come from the port the datagrams went to: DNS, NTP, SNMP, syslog and most request and reply traffic work, protocols that move to another port (TFTP transfers, SIP media) don't.
+
+### Device links
+
+The web UI links a device's ports to MeshCentral Router with `mcrouter://` links. Once the desktop app is registered for them (see [Sign-in](#sign-in-and-credentials)), it opens them instead, with any profile for that server. Routes opened by a link aren't reopened at the next connect. A link uses your login to the server, so the app asks before opening something new; it doesn't ask again for what's in Recent, or for the links an administrator set up.
+
+An administrator can add links in the domain settings of the server's `config.json`, for all devices or by tag, device group or device:
+
+```json
+"deviceMeshRouterLinks": {
+  "extralinks": [
+    { "name": "Web admin", "protocol": "https", "port": 8443, "filter": ["tag:webserver"] },
+    { "name": "NAS", "protocol": "http", "port": 80, "ip": "192.0.2.10", "localport": 8080, "filter": ["mesh//<group id>"] }
+  ]
+}
+```
+
+The app lists them in the device's **Open** menu, quick actions and **Add route**, on Linux too, where the web UI shows no such links.
+
+| `protocol` | Opens |
+|---|---|
+| `http`, `https` | Browser |
+| `ssh` | `ssh` in a terminal |
+| `scp` | The system's app for `sftp://` links on Linux and Windows, else `sftp` in a terminal |
+| `rdp` | RDP client |
+| `mcrdesktop`, `mcrfiles` | The app's Desktop or Files tab |
+| `vnc`, `ftp`, `telnet`, `smb` | The system's app for these links |
+| `custom` | The route preset for that port, if any |
+| Any other name | The route preset with that name |
+
+SSH, RDP, VNC and HTTP(S) use the alternate port set on the device in the web UI, if any. So does `mcc ssh`.
 
 ### SSH config and VS Code Remote-SSH
 

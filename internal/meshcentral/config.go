@@ -39,7 +39,14 @@ type Device struct {
 	Sessions    []Session // open connections to the agent, by kind and user
 	Local       bool      // in a group of devices without an agent, reached by the server or a relay agent
 	SSHSaved    bool      // the server keeps an SSH login to the device for this user
+	Host        string    // Local: its address
+	Relay       string    // Local: the ID of the device whose agent reaches it, "" for the server
+	Ports       Ports
 }
+
+// Ports are the ports the web UI connects to on a device where they aren't
+// the usual ones, 0 where they are.
+type Ports struct{ SSH, RDP, VNC, HTTP, HTTPS int }
 
 // The agent's capabilities, its agent.caps bits.
 const (
@@ -86,8 +93,10 @@ type Settings struct {
 	deviceChan            chan struct{}
 	groups                map[string]string // mesh ID -> device group name
 	groupTypes            map[string]int    // mesh ID -> group type, as groups
+	groupRelays           map[string]string // mesh ID -> relay device's ID, as groups
 	groupList             []Group           // the same groups with their types, guarded by deviceMu
 	serverInfo            serverInfo        // guarded by deviceMu
+	serverLinks           []ServerLink      // the same
 	groupChan             chan struct{}
 	Insecure              bool
 	profile               config.Profile // StartSocket logged in with, keeps the 2FA cookie and login token

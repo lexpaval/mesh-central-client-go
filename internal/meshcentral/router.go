@@ -9,7 +9,9 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -22,6 +24,9 @@ import (
 // Route forwards a local TCP or UDP port to a port on a node, or on a host
 // reachable from it. Each accepted connection, or each UDP client address,
 // gets its own relay tunnel.
+//
+// A device without an agent is reached by the server, or by its group's relay
+// device. It has no other hosts behind it, so no Target.
 type Route struct {
 	NodeID      string
 	BindAddress string // empty means 127.0.0.1
@@ -45,6 +50,14 @@ type Route struct {
 func (r *Route) Start() error {
 	if r.Out == nil {
 		r.Out = os.Stdout
+	}
+	if d, ok := agentless(r.NodeID); ok {
+		if r.Target != "" {
+			return errors.New("a device without an agent can't forward to other hosts")
+		}
+		if r.UDP && d.Relay == "" {
+			return errors.New("the server forwards only TCP to a device without an agent")
+		}
 	}
 	bindAddress := r.BindAddress
 	if bindAddress == "" {
@@ -157,20 +170,42 @@ func (r *Route) handleConn(conn net.Conn) {
 	}
 }
 
+// agentless is the device with that ID if it's known to have no agent.
+func agentless(nodeID string) (Device, bool) {
+	settings.deviceMu.Lock()
+	defer settings.deviceMu.Unlock()
+	i := slices.IndexFunc(settings.Devices, func(d Device) bool { return d.Id == nodeID })
+	if i < 0 || !settings.Devices[i].Local {
+		return Device{}, false
+	}
+	return settings.Devices[i], true
+}
+
 func (r *Route) tunnelURL() string {
+	server, nodeID, target := settings.ServerURL, r.NodeID, r.Target
+	if d, ok := agentless(r.NodeID); ok {
+		if d.Relay != "" {
+			nodeID, target = d.Relay, d.Host
+		} else {
+			server = strings.Replace(server, "meshrelay.ashx", localRelay, 1)
+		}
+	}
 	query := url.Values{}
 	query.Add("auth", settings.ACookie)
-	query.Add("nodeid", r.NodeID)
+	query.Add("nodeid", nodeID)
 	proto := "tcp"
 	if r.UDP {
 		proto = "udp"
 	}
 	query.Add(proto+"port", strconv.Itoa(r.RemotePort))
-	if r.Target != "" {
-		query.Add(proto+"addr", r.Target)
+	if target != "" {
+		query.Add(proto+"addr", target)
 	}
-	return settings.ServerURL + "?" + query.Encode()
+	return server + "?" + query.Encode()
 }
+
+// localRelay is the server's endpoint for devices it reaches itself.
+const localRelay = "localrelay.ashx"
 
 // dialWithRetry dials a websocket URL with a few retries on transient
 // failures (e.g. brief network blip). It does not retry mid-session drops.
@@ -193,9 +228,12 @@ func dialWithRetry(urlStr string, out io.Writer) (*websocket.Conn, error) {
 				fmt.Fprintf(out, "Retrying tunnel dial (attempt %d)...\n", attempt+1)
 			}
 		}
-		conn, _, err := dialer.Dial(urlStr, http.Header{})
+		conn, resp, err := dialer.Dial(urlStr, http.Header{})
 		if err == nil {
 			return conn, nil
+		}
+		if resp != nil && resp.StatusCode == http.StatusNotFound && strings.Contains(urlStr, "/"+localRelay+"?") {
+			return nil, errors.New("the server doesn't connect to devices without an agent (it runs in WAN only mode)")
 		}
 		lastErr = err
 	}

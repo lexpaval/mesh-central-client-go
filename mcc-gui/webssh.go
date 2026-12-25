@@ -16,7 +16,7 @@ import (
 // noAgent says d has no agent, for what needs one. On the Qt thread.
 func noAgent(d meshcentral.Device) bool {
 	if d.Local {
-		showInfo("No agent", deviceName(d)+" has no agent, only SSH, details and notes are available for it.")
+		showInfo("No agent", deviceName(d)+" has no agent, only SSH, routes, details and notes are available for it.")
 	}
 	return d.Local
 }

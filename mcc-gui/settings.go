@@ -148,8 +148,7 @@ func openDefault(d meshcentral.Device) {
 	case "details":
 		openDetails(d)
 	case "ssh":
-		useRoute(deviceName(d), &meshcentral.Route{NodeID: d.Id, RemotePort: 22}, lastSSHUser(d.Id), true)
-		tabs.SetCurrentWidget(routesTab)
+		startChoice(d, sshPreset.on(d))
 	default:
 		openShell(d, defaultShell(d), consent{})
 	}
@@ -171,7 +170,7 @@ type routePreset struct {
 
 // openKinds are the clients a route can open with.
 var openKinds = []choice{{"http", "Browser (http://)", "globe"}, {"https", "Browser (https://)", "globe"},
-	{"ssh", "SSH in a terminal", "terminal"}, {"rdp", "RDP client", "desktop"},
+	{"ssh", "SSH in a terminal", "terminal"}, {"sftp", "SFTP client", "folder"}, {"rdp", "RDP client", "desktop"},
 	{"link", "Link (scheme://)", "arrow-up-right-from-square"}, {"program", "Program", "window-restore"},
 	{"none", "Nothing, Copy gives the address", "copy"}}
 
@@ -298,29 +297,6 @@ func presetFor(port int, udp bool) (routePreset, bool) {
 		return routePreset{}, false
 	}
 	return customPresets()[i], true
-}
-
-// openKind is how a route to port opens: a preset's choice, or by the
-// well-known ports. "" opens the browser over HTTP, Copy then copies the
-// address alone. UDP opens nothing unless a preset says so.
-func openKind(port int, udp bool) string {
-	if p, ok := presetFor(port, udp); ok && opensWith(p.Open, udp) {
-		return p.Open
-	}
-	if udp {
-		return "none"
-	}
-	switch port {
-	case 22:
-		return "ssh"
-	case 3389:
-		return "rdp"
-	case 80, 8080:
-		return "http"
-	case 443, 8443, 9090: // Cockpit serves TLS on 9090
-		return "https"
-	}
-	return ""
 }
 
 // settingsPage is the Settings tab, one at most.

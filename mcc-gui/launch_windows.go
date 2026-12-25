@@ -5,9 +5,36 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 )
 
-func init() { startConsole = startInConsole }
+func init() {
+	startConsole = startInConsole
+	schemeApp = func(scheme string) (has, known bool) { return registered(scheme), true }
+}
+
+// registered says whether scheme:// links have an application: one
+// registered the classic way, or the user's pick among those that aren't.
+func registered(scheme string) bool {
+	for _, v := range []struct {
+		root      registry.Key
+		key, name string
+	}{
+		{registry.CLASSES_ROOT, scheme, "URL Protocol"},
+		{registry.CURRENT_USER, `Software\Microsoft\Windows\Shell\Associations\UrlAssociations\` + scheme + `\UserChoice`, "ProgId"},
+	} {
+		k, err := registry.OpenKey(v.root, v.key, registry.QUERY_VALUE)
+		if err != nil {
+			continue
+		}
+		_, _, err = k.GetStringValue(v.name)
+		k.Close()
+		if err == nil {
+			return true
+		}
+	}
+	return false
+}
 
 // startInConsole starts an external client and leaves it running, a console
 // program such as ssh.exe in a console of its own. exec.Cmd can't do that:

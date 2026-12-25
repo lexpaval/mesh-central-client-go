@@ -2,7 +2,6 @@ package main
 
 import (
 	"cmp"
-	"fmt"
 	"slices"
 	"strings"
 
@@ -258,20 +257,32 @@ func searchRows(q string) []paletteRow {
 }
 
 // paletteActions are what the palette offers for d, as its right-click menu
-// does, with a route for each preset.
+// does, with the server's links and a route for each preset.
 func paletteActions(d meshcentral.Device) []paletteRow {
 	name := deviceName(d)
 	act := func(title, ic string, run func()) paletteRow {
 		return paletteRow{rowData: rowData{title: title, icon: ic, inline: true}, run: run}
 	}
 	var rows []paletteRow
+	addLinks := func() {
+		for _, l := range deviceLinks(d) {
+			r := act(l.name, l.icon, l.run)
+			if !l.server {
+				r.title += " route"
+			}
+			r.sub = "  " + l.detail
+			rows = append(rows, r)
+		}
+	}
 	if d.Local {
 		rows = append(rows, act("SSH", "terminal", func() { openWebSSH(d, false) }))
 		if d.SSHSaved {
 			rows = append(rows, act("SSH with another login…", "terminal", func() { openWebSSH(d, true) }),
 				act("Forget SSH login…", "trash-can", func() { forgetSSHLogin(d) }))
 		}
-		return append(rows, act("Details", "circle-info", func() { openDetails(d) }),
+		addLinks()
+		return append(rows, act("Add route…", "plus", func() { showAddRouteFor(d) }),
+			act("Details", "circle-info", func() { openDetails(d) }),
 			act("Notes…", "note-sticky", func() { showNotes(d.Id, name, false) }))
 	}
 	if d.Can(meshcentral.CapTerminal) {
@@ -294,29 +305,7 @@ func paletteActions(d meshcentral.Device) []paletteRow {
 		}
 	}
 	rows = append(rows, act("Details", "circle-info", func() { openDetails(d) }))
-	for _, pr := range routeChoices() {
-		if own, ok := presetFor(pr.Port, pr.UDP); ok && own != pr { // a built-in one the user's replaces
-			continue
-		}
-		_, ic := service(pr.Port, pr.UDP)
-		r := act(pr.Name+" route", ic, func() {
-			user := ""
-			if openKind(pr.Port, pr.UDP) == "ssh" {
-				user = lastSSHUser(d.Id)
-			}
-			useRoute(name, &meshcentral.Route{NodeID: d.Id, Target: pr.Target, RemotePort: pr.Port, UDP: pr.UDP}, user, true)
-			tabs.SetCurrentWidget(routesTab)
-		})
-		does := "starts and opens it"
-		if openKind(pr.Port, pr.UDP) == "none" {
-			does = "starts it"
-		}
-		r.sub = fmt.Sprintf("  port %s, %s", portLabel(pr.Port, pr.UDP), does)
-		if pr.Target != "" {
-			r.sub = fmt.Sprintf("  %s:%s, %s", pr.Target, portLabel(pr.Port, pr.UDP), does)
-		}
-		rows = append(rows, r)
-	}
+	addLinks()
 	rows = append(rows, act("Add route…", "plus", func() { showAddRouteFor(d) }),
 		act("Run command…", "play", func() { showRunCommandFor(d, "", false) }),
 		act("Notes…", "note-sticky", func() { showNotes(d.Id, name, false) }),

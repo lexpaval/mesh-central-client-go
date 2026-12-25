@@ -28,6 +28,7 @@ func TestDeviceAction(t *testing.T) {
 		// ssh opens in the first terminal found, a stand-in here.
 		dir := t.TempDir()
 		os.WriteFile(filepath.Join(dir, "ptyxis"), []byte("#!/bin/sh\n"), 0o755)
+		os.WriteFile(filepath.Join(dir, "ssh"), []byte("#!/bin/sh\n"), 0o755)
 		t.Setenv("PATH", dir)
 	}
 	ui(t, func() {
@@ -215,7 +216,7 @@ func TestRoutePresets(t *testing.T) {
 			{Name: "Portal", Port: 4443, Target: "192.0.2.50", Open: "https"},
 			{Name: "Jump host", Port: 2222, Open: "ssh"},
 		})
-		choices := routeChoices()
+		choices := choicesFor(meshcentral.Device{})
 		if last := choices[len(choices)-1]; len(choices) != len(presets)+3 || last.Name != "Jump host" || choices[len(presets)+1].Target != "192.0.2.50" {
 			t.Errorf("Add route offers %+v", choices)
 		}
@@ -226,19 +227,19 @@ func TestRoutePresets(t *testing.T) {
 			t.Errorf("port 22 is %q", name)
 		}
 		r := &meshcentral.Route{NodeID: "n", LocalPort: 40000, RemotePort: 4443}
-		if got := copyText(r, ""); got != "https://127.0.0.1:40000" {
+		if got := (&activeRoute{route: r}).copyText(); got != "https://127.0.0.1:40000" {
 			t.Errorf("copy %q", got)
 		}
 		r.RemotePort = 3000
-		if got := copyText(r, ""); got != "http://127.0.0.1:40000" {
+		if got := (&activeRoute{route: r}).copyText(); got != "http://127.0.0.1:40000" {
 			t.Errorf("copy %q", got)
 		}
 		r.RemotePort = 2222
-		if got := copyText(r, ""); !strings.HasPrefix(got, "ssh -p 40000 ") {
+		if got := (&activeRoute{route: r}).copyText(); !strings.HasPrefix(got, "ssh -p 40000 ") {
 			t.Errorf("copy %q", got)
 		}
 		r.RemotePort = 5055 // no preset, the address alone
-		if got := copyText(r, ""); got != "127.0.0.1:40000" {
+		if got := (&activeRoute{route: r}).copyText(); got != "127.0.0.1:40000" {
 			t.Errorf("copy %q", got)
 		}
 
@@ -289,15 +290,15 @@ func TestUDPRoutePresets(t *testing.T) {
 			t.Errorf("22/udp is %q", name)
 		}
 		for port, want := range map[int]string{53: "none", 27015: "program", 9999: "none", 22: "none", 80: "none"} {
-			if got := openKind(port, true); got != want {
+			if got := opener(port, true, "").Open; got != want {
 				t.Errorf("%d/udp opens with %q, want %q", port, got, want)
 			}
 		}
 		r := &meshcentral.Route{LocalPort: 40000, RemotePort: 53, UDP: true}
-		if opens(r) || copyText(r, "") != "127.0.0.1:40000" || openCmd(r, "")() == nil {
-			t.Errorf("53/udp opens %v, copies %q", opens(r), copyText(r, ""))
+		if (&activeRoute{route: r}).opens() || (&activeRoute{route: r}).copyText() != "127.0.0.1:40000" || (&activeRoute{route: r}).open() == nil {
+			t.Errorf("53/udp opens %v, copies %q", (&activeRoute{route: r}).opens(), (&activeRoute{route: r}).copyText())
 		}
-		if r.RemotePort = 27015; !opens(r) {
+		if r.RemotePort = 27015; !(&activeRoute{route: r}).opens() {
 			t.Error("a UDP program preset doesn't open")
 		}
 	})
@@ -338,14 +339,14 @@ func TestCustomClientPresets(t *testing.T) {
 			{Name: "VNC", Port: 5900, Open: "program", Program: "vncviewer", Args: `%L::%P -title "%N"`},
 		})
 		r := &meshcentral.Route{NodeID: "node//1", LocalPort: 40000, RemotePort: 22}
-		if got := copyText(r, ""); got != "sftp://127.0.0.1:40000" {
+		if got := (&activeRoute{route: r}).copyText(); got != "sftp://127.0.0.1:40000" {
 			t.Errorf("link copy %q", got)
 		}
 		if name, ic := service(22, false); name != "Files" || ic != "arrow-up-right-from-square" {
 			t.Errorf("link preset is %q with %q", name, ic)
 		}
 		r.RemotePort = 5900
-		if got := copyText(r, ""); got != "127.0.0.1:40000" {
+		if got := (&activeRoute{route: r}).copyText(); got != "127.0.0.1:40000" {
 			t.Errorf("program copy %q", got)
 		}
 		openSettings()
@@ -424,7 +425,7 @@ func TestCustomClientPresets(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "vncviewer"), []byte("#!/bin/sh\nprintf '%s|' \"$@\" > \"$0.args\"\n"), 0o755)
 	t.Setenv("PATH", dir)
 	r := &meshcentral.Route{NodeID: "node//1", LocalPort: 40000, RemotePort: 5900}
-	if err := openCmd(r, "")(); err != nil {
+	if err := (&activeRoute{route: r}).open(); err != nil {
 		t.Fatal(err)
 	}
 	var got []byte
@@ -438,7 +439,7 @@ func TestCustomClientPresets(t *testing.T) {
 		t.Errorf("program got %q", got)
 	}
 	t.Setenv("PATH", t.TempDir())
-	if err := openCmd(r, "")(); err == nil || !strings.HasPrefix(err.Error(), "VNC: ") {
+	if err := (&activeRoute{route: r}).open(); err == nil || !strings.HasPrefix(err.Error(), "VNC: vncviewer isn't on this computer.") {
 		t.Errorf("missing program: %v", err)
 	}
 }

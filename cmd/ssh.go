@@ -67,6 +67,9 @@ for. --save has the server keep it. Ctrl-] ends that session.`,
 			return
 		}
 
+		if device.Ports.SSH != 0 && target == "" && !cmd.Flags().Changed("port") {
+			remoteport = device.Ports.SSH
+		}
 		route := meshcentral.Route{
 			NodeID:     device.Id,
 			Target:     target,
@@ -156,7 +159,7 @@ func init() {
 	rootCmd.AddCommand(sshCmd)
 
 	sshCmd.Flags().StringP("nodeid", "i", "", "Mesh Central Node ID")
-	sshCmd.Flags().IntP("port", "p", 22, "Define the remote ssh port")
+	sshCmd.Flags().IntP("port", "p", 22, "Define the remote ssh port, by default the one set on the device in the web UI")
 	sshCmd.Flags().BoolP("insecure", "k", false, "Skip TLS certificate verification (insecure, for testing only)")
 	sshCmd.Flags().BoolP("debug", "", false, "Enable debug logging")
 	sshCmd.Flags().BoolP("proxy", "", false, "Proxy mode for SSH ProxyCommand")

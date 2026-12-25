@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/adrg/xdg"
@@ -28,6 +29,9 @@ var (
 	// pendingLink is a Router link that arrived before its login asked for
 	// it, the next SSO prompt takes it instead of showing the dialog.
 	pendingLink string
+	// pendingDevice is a Router link to a device, opened once the connection
+	// being made has the device list.
+	pendingDevice string
 	// ssoDialogLink fills and accepts the open SSO dialog, nil without one.
 	ssoDialogLink func(link string)
 )
@@ -88,59 +92,108 @@ func listenLinks() {
 	}()
 }
 
-// handleRouterLink logs in with a link opened from the web UI: it answers
-// the SSO dialog, or connects the SSO profile for its server, offering to add
-// one if there's none.
+// handleRouterLink takes a link opened from the web UI. One from a device's
+// page opens there what it names, connecting first if need be. The login
+// answers the SSO dialog, or logs the server's SSO profile in, offering to
+// add one if no profile is for the server.
 func handleRouterLink(link string) {
-	server, _, key, err := meshcentral.ParseRouterLink(link)
+	l, err := meshcentral.ParseRouterLink(link)
 	if err != nil {
 		showError(err)
 		return
+	}
+	if !connected && l.NodeID != "" && (ssoDialogLink != nil || !connectBtn.IsEnabled()) {
+		pendingDevice = link
 	}
 	if ssoDialogLink != nil {
 		ssoDialogLink(link)
 		return
 	}
-	if !connectBtn.IsEnabled() { // connecting, with another login method
+	if !connectBtn.IsEnabled() { // connecting, a device's link gets its turn after
 		return
 	}
-	if connected {
-		if p, _ := config.GetProfile(session.profile); !meshcentral.SameServer(server, p.Server) {
-			showInfo("Single sign-on", "Disconnect first to log in to "+server+".")
+	if !connected {
+		linkLogin(link, l)
+		return
+	}
+	p, _ := config.GetProfile(session.profile)
+	if onServer(p, l.Server) || meshcentral.SameServer(meshcentral.ServerAddress(), l.Server) {
+		switch {
+		case l.NodeID == "":
+		case session.loading:
+			pendingDevice = link
+		default:
+			openDeviceLink(l)
 		}
 		return
 	}
-	login := func(name string) {
+	confirm("Router link", "The link is for "+l.Server+". Disconnect from "+p.Server+", closing its tabs and routes, and connect there?", func() {
+		if connected {
+			disconnect()
+		}
+		linkLogin(link, l)
+	})
+}
+
+// linkProfiles are the profiles that can log in to a link's server: those
+// with its address, else those whose server calls itself that, as any could.
+// A link without a device is a single sign-on, for SSO profiles only.
+func linkProfiles(l meshcentral.RouterLink) []config.Profile {
+	var named, known []config.Profile
+	for _, p := range config.GetProfiles() {
+		switch {
+		case !p.SSO && l.NodeID == "":
+		case meshcentral.SameServer(p.Server, l.Server):
+			named = append(named, p)
+		case onServer(p, l.Server):
+			known = append(known, p)
+		}
+	}
+	if len(named) > 0 {
+		return named
+	}
+	return known
+}
+
+// linkLogin connects to a link's server, with the picked profile if it's for
+// that server, else the first that is.
+func linkLogin(link string, l meshcentral.RouterLink) {
+	login := func(p config.Profile) {
+		stopStartRetry()
 		refreshProfiles()
-		profileSel.SetCurrentIndex(profileSel.FindText(name))
-		pendingLink = link
+		profileSel.SetCurrentIndex(profileSel.FindText(p.Name))
+		if l.NodeID != "" {
+			pendingDevice = link
+		}
+		if p.SSO && meshcentral.SameServer(p.Server, l.Server) {
+			pendingLink = link
+		}
 		connect(insecureChk.IsChecked())
 	}
-	for _, p := range config.GetProfiles() {
-		if p.SSO && meshcentral.SameServer(p.Server, server) {
-			login(p.Name)
-			return
-		}
+	if found := linkProfiles(l); len(found) > 0 {
+		i := slices.IndexFunc(found, func(p config.Profile) bool { return p.Name == profileSel.CurrentText() })
+		login(found[max(0, i)])
+		return
 	}
-	confirm("Single sign-on", "There is no single sign-on profile for "+server+". Add one and log in?", func() {
-		name := server
+	confirm("Single sign-on", "There is no single sign-on profile for "+l.Server+". Add one and log in?", func() {
+		p := config.Profile{Name: l.Server, Server: l.Server, SSO: true, LoginKey: l.Key}
 		var err error
 		if _, statErr := os.Stat(config.DefaultConfigPath); errors.Is(statErr, os.ErrNotExist) {
-			name = "default"
-			if err = config.CreateConfig(config.Profile{Server: server, SSO: true, LoginKey: key}, ""); err == nil {
+			p.Name = "default"
+			if err = config.CreateConfig(config.Profile{Server: p.Server, SSO: true, LoginKey: p.LoginKey}, ""); err == nil {
 				err = config.LoadConfig()
 			}
 		} else {
-			for i := 2; profileSel.FindText(name) >= 0; i++ {
-				name = fmt.Sprintf("%s (%d)", server, i)
+			for i := 2; profileSel.FindText(p.Name) >= 0; i++ {
+				p.Name = fmt.Sprintf("%s (%d)", l.Server, i)
 			}
-			_, err = config.AddProfile(config.Profile{Name: name, Server: server, SSO: true, LoginKey: key}, "", false)
+			_, err = config.AddProfile(p, "", false)
 		}
 		if err != nil {
 			showError(err)
 			return
 		}
-		login(name)
+		login(p)
 	})
 }
 
@@ -210,7 +263,7 @@ func promptSSO(server string, web *url.URL) (string, bool) {
 		box.OnRejected(d.Reject)
 		v.AddWidget(box.QWidget)
 		entry.OnTextChanged(func(s string) {
-			_, _, _, err := meshcentral.ParseRouterLink(s)
+			_, err := meshcentral.ParseRouterLink(s)
 			ok.SetEnabled(err == nil)
 			errLbl.SetVisible(err != nil && s != "")
 			if err != nil {
@@ -231,7 +284,7 @@ func promptSSO(server string, web *url.URL) (string, bool) {
 		d.Open()
 		entry.SetFocus()
 		if err := openURL(web); err != nil {
-			logf("Unable to open the browser: %v", err)
+			showError(err)
 		}
 	})
 	a := <-ch
